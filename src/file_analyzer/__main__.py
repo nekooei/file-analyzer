@@ -41,13 +41,19 @@ def _headless_scan(path: str, use_cache: bool) -> int:
 
 def _self_test() -> int:
     import blake3  # noqa: F401
+    import olefile  # noqa: F401
+    import pikepdf  # noqa: F401
+    import py7zr  # noqa: F401
     import send2trash  # noqa: F401
     import xxhash  # noqa: F401
+    from mutagen.mp3 import MP3  # noqa: F401
     from PIL import Image  # noqa: F401
+    from pypdf import PdfReader  # noqa: F401
     from PySide6.QtWidgets import QApplication  # noqa: F401
 
     from .core.store.catalog import Catalog
     from .core.validate import validate_file  # noqa: F401
+    from .core.validate.pool import validate_many  # noqa: F401
 
     Catalog(":memory:").close()
     print("self-test ok")
@@ -78,4 +84,8 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    # A frozen Windows build must register this before spawning validator workers.
+    import multiprocessing
+
+    multiprocessing.freeze_support()
     sys.exit(main())

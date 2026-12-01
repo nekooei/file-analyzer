@@ -13,6 +13,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QCheckBox,
     QFileDialog,
     QHBoxLayout,
     QHeaderView,
@@ -30,9 +31,10 @@ from PySide6.QtWidgets import (
 
 from .. import __version__
 from ..core.actions.merge import build_plan
-from ..core.engine import Progress, Stage
+from ..core.engine import Progress, ScanOptions, Stage
 from ..core.models import DuplicateGroup, GroupKind, GroupState, Role, ScanResult, Status
 from ..core.store.catalog import default_data_dir
+from ..core.validate.base import Mode
 from .format import STATE_LABELS, STATUS_COLORS, STATUS_LABELS, human_size
 from .merge_dialog import MergeDialog
 from .workers import ScanWorker
@@ -56,6 +58,10 @@ class MainWindow(QMainWindow):
         self.path_edit.setPlaceholderText("Choose a folder or drive to scan…")
         self.browse_btn = QPushButton("Browse…")
         self.scan_btn = QPushButton("Scan")
+        self.deep_check = QCheckBox("Deep check")
+        self.deep_check.setToolTip(
+            "Fully decode media and verify FLAC checksums. Leave off for a quicker scan."
+        )
         self.cancel_btn = QPushButton("Cancel")
         self.cancel_btn.setEnabled(False)
         self.merge_btn = QPushButton("Merge duplicates…")
@@ -85,6 +91,7 @@ class MainWindow(QMainWindow):
         top = QHBoxLayout()
         top.addWidget(self.path_edit, 1)
         top.addWidget(self.browse_btn)
+        top.addWidget(self.deep_check)
         top.addWidget(self.scan_btn)
         top.addWidget(self.cancel_btn)
         bottom = QHBoxLayout()
@@ -133,7 +140,10 @@ class MainWindow(QMainWindow):
         self._set_busy(True)
 
         self._thread = QThread(self)
-        self._worker = ScanWorker(root, self.data_dir / "catalog.db")
+        options = ScanOptions(
+            mode=Mode.DEEP if self.deep_check.isChecked() else Mode.QUICK
+        )
+        self._worker = ScanWorker(root, self.data_dir / "catalog.db", options)
         self._worker.moveToThread(self._thread)
         self._thread.started.connect(self._worker.run)
         self._worker.progress.connect(self._on_progress)
@@ -158,6 +168,7 @@ class MainWindow(QMainWindow):
     def _set_busy(self, busy: bool) -> None:
         self.scan_btn.setEnabled(not busy)
         self.browse_btn.setEnabled(not busy)
+        self.deep_check.setEnabled(not busy)
         self.path_edit.setEnabled(not busy)
         self.cancel_btn.setEnabled(busy)
         if busy:

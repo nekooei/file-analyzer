@@ -165,4 +165,5 @@ class Catalog:
         self._conn.commit()
 
     def count(self) -> int:
-        return self._conn.execute("SELECT COUNT(*) FROM file_cache").fetchone()[0]
+        row = self._conn.execute("SELECT COUNT(*) FROM file_cache").fetchone()
+        return 0 if row is None else int(row[0])

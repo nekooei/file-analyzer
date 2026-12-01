@@ -43,6 +43,9 @@ jobs:
       - name: Lint
         run: ruff check src tests
 
+      - name: Typecheck
+        run: mypy
+
       - name: Self-test
         run: python -m file_analyzer --self-test
 

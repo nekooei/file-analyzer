@@ -41,6 +41,9 @@ class ValidationResult:
     validator: str
     detail: str = ""
     version: int = 1
+    evidence: tuple[str, ...] = ()
+    score: int = 0
+    details: dict[str, object] = field(default_factory=dict)
 
     @staticmethod
     def worst(results: list[ValidationResult]) -> ValidationResult:

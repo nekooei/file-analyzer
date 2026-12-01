@@ -52,8 +52,13 @@ def test_empty_unknown_type_is_suspect(tmp_path: Path) -> None:
 
 
 def test_unknown_type_is_unsupported(tmp_path: Path) -> None:
-    p = write(tmp_path / "notes.txt", b"hello")
+    p = write(tmp_path / "notes.dat", b"hello")
     assert validate_file(str(p)).status is Status.UNSUPPORTED
+
+
+def test_plain_text_is_ok(tmp_path: Path) -> None:
+    p = write(tmp_path / "notes.txt", b"hello")
+    assert validate_file(str(p)).status is Status.OK
 
 
 def test_wrong_header_is_corrupt(tmp_path: Path) -> None:
