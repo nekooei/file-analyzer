@@ -130,10 +130,11 @@ jobs:
       - name: Self-test packaged app
         shell: pwsh
         run: |
-          $exe = Resolve-Path "dist\FileAnalyzer\FileAnalyzer.exe"
-          $result = Join-Path $exe.DirectoryName "self-test-result.txt"
+          $exePath = (Resolve-Path "dist\FileAnalyzer\FileAnalyzer.exe").Path
+          $exeDir = Split-Path -Parent $exePath
+          $result = Join-Path $exeDir "self-test-result.txt"
           if (Test-Path $result) { Remove-Item $result }
-          $proc = Start-Process -FilePath $exe.Path -ArgumentList "--self-test" -WorkingDirectory $exe.DirectoryName -PassThru
+          $proc = Start-Process -FilePath $exePath -ArgumentList "--self-test" -WorkingDirectory $exeDir -PassThru
           if (-not $proc.WaitForExit(180000)) {
             Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
             Write-Error "self-test timed out after 180s"
