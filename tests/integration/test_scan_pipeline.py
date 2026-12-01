@@ -1,13 +1,30 @@
 from __future__ import annotations
 
+import importlib.util
 import json
+import sys
 from collections import defaultdict
 from pathlib import Path
-
-from tools.gen_corpus import Manifest, generate
+from types import ModuleType
 
 from file_analyzer.core.scanner.pipeline import ScanOptions, ScanPipeline, ScanProgress
 from file_analyzer.core.store.db import connect
+
+
+def _load_generator() -> ModuleType:
+    path = Path(__file__).resolve().parents[2] / "tools" / "gen_corpus.py"
+    spec = importlib.util.spec_from_file_location("gen_corpus", path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"cannot load corpus generator from {path}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+_generator = _load_generator()
+generate = _generator.generate
+Manifest = _generator.Manifest
 
 
 def _rel_groups(

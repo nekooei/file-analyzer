@@ -19,10 +19,23 @@ def _options(root: Path, database: Path, **kwargs: object) -> ScanOptions:
     return ScanOptions(roots=(str(root),), db_path=str(database), progress_interval_s=0, **kwargs)  # type: ignore[arg-type]
 
 
-def test_core_scan_does_not_import_qt() -> None:
-    import sys
+def test_core_source_does_not_import_qt_or_ui() -> None:
+    import ast
 
-    assert "PySide6" not in sys.modules
+    import file_analyzer.core as core
+
+    root = Path(core.__file__).resolve().parent
+    forbidden = ("PySide6", "file_analyzer.ui", "file_analyzer.services")
+    for path in root.rglob("*.py"):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            modules: list[str] = []
+            if isinstance(node, ast.Import):
+                modules.extend(alias.name for alias in node.names)
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                modules.append(node.module)
+            for module in modules:
+                assert not module.startswith(forbidden), f"{path} imports {module}"
 
 
 def test_duplicate_partial_and_full_pipeline(

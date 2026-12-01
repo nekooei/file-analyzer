@@ -49,13 +49,18 @@ def normalize_filename(filename: str) -> tuple[str, str]:
     """Return ``(name_key, extension)``. Extension includes the dot and is casefolded."""
     base = os.path.basename(filename.replace("\\", "/"))
     stem, ext = os.path.splitext(base)
-    stem = stem.casefold().strip()
+    stem = stem.casefold()
     ext = ext.casefold()
-    for _ in range(_MAX_STRIPS):
-        stripped = _strip_once(stem)
-        if stripped is None:
-            break
+    # Keep a whitespace-only stem. Stripping it would rebuild a leading-dot
+    # name (".txt"), which splitext treats as a different file.
+    stripped = stem.strip()
+    if stripped:
         stem = stripped
+    for _ in range(_MAX_STRIPS):
+        updated = _strip_once(stem)
+        if updated is None:
+            break
+        stem = updated
     return stem, ext
 
 
