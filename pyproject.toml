@@ -64,6 +64,9 @@ ignore_missing_imports = true
 testpaths = ["tests"]
 qt_api = "pyside6"
 addopts = "--strict-markers --cov=file_analyzer --cov-report=term-missing"
+markers = [
+    "windows: Windows platform tests; skipped unless sys.platform == 'win32'",
+]
 
 [tool.importlinter]
 root_package = "file_analyzer"
