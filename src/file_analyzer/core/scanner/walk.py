@@ -46,7 +46,7 @@ def _is_reparse(entry: os.DirEntry[str]) -> bool:
         return True
     if os.name == "nt":
         try:
-            attrs = entry.stat(follow_symlinks=False).st_file_attributes  # type: ignore[attr-defined]
+            attrs = getattr(entry.stat(follow_symlinks=False), "st_file_attributes", 0)
         except OSError:
             return False
         return bool(attrs & _REPARSE_FLAG)
@@ -112,5 +112,5 @@ def walk(
 def _is_hidden(name: str, st: os.stat_result) -> bool:
     attrs = getattr(st, "st_file_attributes", 0)
     if attrs:
-        return bool(attrs & stat.FILE_ATTRIBUTE_HIDDEN)  # type: ignore[attr-defined]
+        return bool(attrs & stat.FILE_ATTRIBUTE_HIDDEN)
     return name.startswith(".")

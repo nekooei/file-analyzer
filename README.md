@@ -79,8 +79,33 @@ changed or disappeared since the scan, and never recycles the kept copy.
 pip install -r requirements-dev.txt
 pip install -e . --no-deps
 ruff check src tests
+mypy
+lint-imports
 pytest
 ```
+
+`mypy` is strict for `file_analyzer.core`. `lint-imports` rejects a core import of
+PySide6 or `file_analyzer.ui`.
+
+## Package
+
+One-folder windowed build, with UPX off:
+
+```powershell
+pyinstaller packaging/pyinstaller.spec --noconfirm
+dist\FileAnalyzer\FileAnalyzer.exe --self-test
+```
+
+`--self-test` imports the core packages and the runtime dependencies (PySide6, Pillow,
+Send2Trash, blake3, xxhash), opens an in-memory catalog, prints `self-test ok`, and
+exits 0. A windowed build has no console, so it also writes that line beside the
+executable as `self-test-result.txt` and returns a non-zero exit code on failure.
+
+The tag workflow (`.github/workflows/release.yml`, tags `v*`) builds that folder, an
+Inno Setup per-user installer (`packaging/installer.iss`: Start menu entry, uninstaller,
+catalog left in place unless the uninstall task is selected), a portable zip, and
+SHA-256 checksums. Signing runs only when the `SIGNING_CERT` secret is set.
+Third-party license notes live in `packaging/third_party/`.
 
 Layout:
 
@@ -98,5 +123,6 @@ tests/
   unit/  ui/  platform/   # platform/ runs on Windows only
 ```
 
-CI (`.github/workflows/ci.yml`) runs lint, a dependency self-test, and the tests on
-`windows-latest` and `ubuntu-latest`.
+CI (`.github/workflows/ci.yml`) runs lint, mypy, the import contract, a dependency
+self-test, and the tests on `windows-latest` and `ubuntu-latest`. A Windows job also
+builds the PyInstaller folder and runs `FileAnalyzer.exe --self-test`.
