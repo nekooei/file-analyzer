@@ -46,7 +46,7 @@ def _is_reparse(entry: os.DirEntry[str]) -> bool:
         return True
     if os.name == "nt":
         try:
-            attrs = getattr(entry.stat(follow_symlinks=False), "st_file_attributes", 0)
+            attrs = int(getattr(entry.stat(follow_symlinks=False), "st_file_attributes", 0))
         except OSError:
             return False
         return bool(attrs & _REPARSE_FLAG)

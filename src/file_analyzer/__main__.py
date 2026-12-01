@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+import tempfile
 import traceback
 from pathlib import Path
 
@@ -78,59 +79,154 @@ def _headless_scan(path: str, use_cache: bool) -> int:
 
 def _self_test(output: Path | None = None) -> int:
     import blake3  # noqa: F401
-    import send2trash  # noqa: F401
+    import olefile  # noqa: F401
+    import pikepdf  # noqa: F401
+    import py7zr  # noqa: F401
     import xxhash  # noqa: F401
+    from mutagen.mp3 import MP3  # noqa: F401
     from PIL import Image  # noqa: F401
+    from pypdf import PdfReader  # noqa: F401
     from PySide6.QtWidgets import QApplication  # noqa: F401
 
     # Static imports so PyInstaller can see the modules. importlib strings
     # are invisible to its analysis and drop out of the frozen build.
+    import file_analyzer.core.actions.errors as action_errors
+    import file_analyzer.core.actions.executor as action_executor
+    import file_analyzer.core.actions.fsutil as action_fsutil
+    import file_analyzer.core.actions.hashing as action_hashing
+    import file_analyzer.core.actions.journal as action_journal
     import file_analyzer.core.actions.merge as merge
+    import file_analyzer.core.actions.models as action_models
+    import file_analyzer.core.actions.paths as action_paths
+    import file_analyzer.core.actions.perform as action_perform
+    import file_analyzer.core.actions.plan as action_plan
+    import file_analyzer.core.actions.planlog as action_planlog
+    import file_analyzer.core.actions.preflight as action_preflight
+    import file_analyzer.core.actions.undo as action_undo
     import file_analyzer.core.cancel as cancel
+    import file_analyzer.core.decide.rules as keeper_rules
     import file_analyzer.core.decide.scoring as scoring
     import file_analyzer.core.engine as engine
     import file_analyzer.core.models as models
+    import file_analyzer.core.platform.fsops as fsops
+    import file_analyzer.core.platform.win.links as win_links
+    import file_analyzer.core.platform.win.paths as win_paths
+    import file_analyzer.core.platform.win.recycle as win_recycle
+    import file_analyzer.core.platform.win.restart_manager as win_restart
     import file_analyzer.core.scanner.hashing as hashing
     import file_analyzer.core.scanner.variants as variants
     import file_analyzer.core.scanner.walk as walk
     import file_analyzer.core.store.catalog as catalog_mod
+    import file_analyzer.core.validate.archive as validate_archive
+    import file_analyzer.core.validate.base as validate_base
+    import file_analyzer.core.validate.compare as validate_compare
     import file_analyzer.core.validate.generic as generic
     import file_analyzer.core.validate.images as images
+    import file_analyzer.core.validate.media as validate_media
+    import file_analyzer.core.validate.office as validate_office
     import file_analyzer.core.validate.pdf as pdf
+    import file_analyzer.core.validate.pool as validate_pool
     import file_analyzer.core.validate.registry as registry
+    import file_analyzer.core.validate.schema as validate_schema
+    import file_analyzer.core.validate.text as validate_text
     import file_analyzer.core.validate.zipfmt as zipfmt
+    import file_analyzer.ui.history_dialog as history_dialog
     import file_analyzer.ui.main_window as main_window
     import file_analyzer.ui.merge_dialog as merge_dialog
     import file_analyzer.ui.workers as workers
-
-    imported = (
-        merge,
-        cancel,
-        scoring,
-        engine,
-        models,
-        hashing,
-        variants,
-        walk,
-        catalog_mod,
-        generic,
-        images,
-        pdf,
-        registry,
-        zipfmt,
-        main_window,
-        merge_dialog,
-        workers,
-    )
-    if any(not module.__name__.startswith("file_analyzer.") for module in imported):
-        raise RuntimeError("package import failed")
-
+    from file_analyzer.core.actions.journal import ACTIONS_SCHEMA_SQL
     from file_analyzer.core.store.catalog import Catalog
     from file_analyzer.core.validate import validate_file  # noqa: F401
 
-    Catalog(":memory:").close()
+    # A package __init__ may re-export a function under the submodule's name
+    # (actions.preflight). The import above still loads the module; confirm
+    # that, not the name the alias happens to be bound to.
+    loaded = {
+        "file_analyzer.core.actions.errors": action_errors,
+        "file_analyzer.core.actions.executor": action_executor,
+        "file_analyzer.core.actions.fsutil": action_fsutil,
+        "file_analyzer.core.actions.hashing": action_hashing,
+        "file_analyzer.core.actions.journal": action_journal,
+        "file_analyzer.core.actions.merge": merge,
+        "file_analyzer.core.actions.models": action_models,
+        "file_analyzer.core.actions.paths": action_paths,
+        "file_analyzer.core.actions.perform": action_perform,
+        "file_analyzer.core.actions.plan": action_plan,
+        "file_analyzer.core.actions.planlog": action_planlog,
+        "file_analyzer.core.actions.preflight": action_preflight,
+        "file_analyzer.core.actions.undo": action_undo,
+        "file_analyzer.core.cancel": cancel,
+        "file_analyzer.core.decide.rules": keeper_rules,
+        "file_analyzer.core.decide.scoring": scoring,
+        "file_analyzer.core.engine": engine,
+        "file_analyzer.core.models": models,
+        "file_analyzer.core.platform.fsops": fsops,
+        "file_analyzer.core.platform.win.links": win_links,
+        "file_analyzer.core.platform.win.paths": win_paths,
+        "file_analyzer.core.platform.win.recycle": win_recycle,
+        "file_analyzer.core.platform.win.restart_manager": win_restart,
+        "file_analyzer.core.scanner.hashing": hashing,
+        "file_analyzer.core.scanner.variants": variants,
+        "file_analyzer.core.scanner.walk": walk,
+        "file_analyzer.core.store.catalog": catalog_mod,
+        "file_analyzer.core.validate.archive": validate_archive,
+        "file_analyzer.core.validate.base": validate_base,
+        "file_analyzer.core.validate.compare": validate_compare,
+        "file_analyzer.core.validate.generic": generic,
+        "file_analyzer.core.validate.images": images,
+        "file_analyzer.core.validate.media": validate_media,
+        "file_analyzer.core.validate.office": validate_office,
+        "file_analyzer.core.validate.pdf": pdf,
+        "file_analyzer.core.validate.pool": validate_pool,
+        "file_analyzer.core.validate.registry": registry,
+        "file_analyzer.core.validate.schema": validate_schema,
+        "file_analyzer.core.validate.text": validate_text,
+        "file_analyzer.core.validate.zipfmt": zipfmt,
+        "file_analyzer.ui.history_dialog": history_dialog,
+        "file_analyzer.ui.main_window": main_window,
+        "file_analyzer.ui.merge_dialog": merge_dialog,
+        "file_analyzer.ui.workers": workers,
+    }
+    missing = [
+        name
+        for name in loaded
+        if getattr(sys.modules.get(name), "__name__", "") != name
+    ]
+    if missing:
+        raise RuntimeError(f"package import failed: {', '.join(missing)}")
+
+    with Catalog(":memory:") as catalog:
+        names = {
+            row[0]
+            for row in catalog.connection.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'"
+            )
+        }
+    if "action_plan" not in names or "action_op" not in names:
+        raise RuntimeError("action journal tables missing")
+    if "action_op" not in ACTIONS_SCHEMA_SQL:
+        raise RuntimeError("action journal schema missing")
+    _check_process_pool()
     _publish(SELF_TEST_OK, output)
     return 0
+
+
+def _check_process_pool() -> None:
+    """Validate one file in a spawn pool so a frozen build proves workers start."""
+    from file_analyzer.core.models import Status
+    from file_analyzer.core.validate.base import Mode
+    from file_analyzer.core.validate.pool import validate_many
+
+    with tempfile.TemporaryDirectory() as folder:
+        sample = Path(folder) / "sample.txt"
+        sample.write_text("file-analyzer pool check\n", encoding="utf-8")
+        pooled = list(validate_many([sample], mode=Mode.QUICK, max_workers=1, timeout=60))
+    if len(pooled) != 1:
+        raise RuntimeError(f"process pool returned {len(pooled)} results")
+    _path, result = pooled[0]
+    if result.validator == "pool" or result.status is Status.ERROR:
+        detail = result.detail or "no detail"
+        raise RuntimeError(f"process pool validation failed: {result.status.value} {detail}")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -167,7 +263,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    # Required so a frozen Windows build can spawn helpers without re-entry.
+    # Required so a frozen build can spawn validator workers without re-entry.
     import multiprocessing
 
     multiprocessing.freeze_support()
