@@ -144,6 +144,14 @@ def drives_conflict(left: str, right: str) -> bool:
     return a.drive.casefold() != b.drive.casefold()
 
 
+def _is_user_appdata(folded: tuple[str, ...]) -> bool:
+    """True for profile AppData, except ``AppData\\Local\\Temp`` (the process temp dir)."""
+    if "appdata" not in folded:
+        return False
+    tail = folded[folded.index("appdata") + 1 :]
+    return not (len(tail) >= 2 and tail[0] == "local" and tail[1] == "temp")
+
+
 def path_is_protected(
     path: str,
     *,
@@ -159,7 +167,7 @@ def path_is_protected(
             return True
     if any(part in _SEGMENT_BLOCK for part in folded):
         return True
-    if not allow_appdata and any(part == "appdata" for part in folded):
+    if not allow_appdata and _is_user_appdata(folded):
         return True
     return any(is_within(path, prefix) for prefix in extra_prefixes)
 

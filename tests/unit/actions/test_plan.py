@@ -13,7 +13,7 @@ from file_analyzer.core.actions.models import (
     OpType,
     OthersDisposition,
 )
-from file_analyzer.core.actions.paths import path_key
+from file_analyzer.core.actions.paths import path_is_protected, path_key
 from file_analyzer.core.actions.plan import (
     build_merge_plan,
     dry_run,
@@ -138,6 +138,13 @@ def test_review_and_unhealthy_groups_need_force() -> None:
     assert (
         build_merge_plan([unhealthy], plan_id="abc").skipped_groups[0].reason == "no_healthy_copy"
     )
+
+
+def test_windows_temp_under_appdata_is_not_protected() -> None:
+    temp = r"C:\Users\me\AppData\Local\Temp\pytest\a.txt"
+    roaming = r"C:\Users\me\AppData\Roaming\secret.txt"
+    assert not path_is_protected(temp)
+    assert path_is_protected(roaming)
 
 
 def test_unverified_and_protected_members_are_not_removed() -> None:

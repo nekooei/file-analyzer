@@ -12,7 +12,7 @@ import ctypes
 import os
 from ctypes import wintypes
 
-from file_analyzer.core.platform.win.paths import load_win_dll, to_extended_path
+from file_analyzer.core.platform.win.paths import load_win_dll, normal_path, to_extended_path
 
 _ERROR_MORE_DATA = 234
 _CCH_RM_SESSION_KEY = 32
@@ -68,6 +68,14 @@ def locking_processes(path: str) -> list[str]:
     return _read_names(path, count) or ["locked"]
 
 
+def _rm_path(path: str) -> str:
+    """Restart Manager rejects some ``\\\\?\\`` paths that are otherwise short."""
+    normal = normal_path(path)
+    if len(normal) < 260:
+        return normal
+    return to_extended_path(normal)
+
+
 class _LiveSession:
     def __init__(self, dll: ctypes.CDLL, session: int, kept: object) -> None:
         self.dll = dll
@@ -99,7 +107,7 @@ def _session(path: str) -> _LiveSession:
     err = int(start(ctypes.byref(session), 0, ctypes.cast(key, wintypes.LPWSTR)))
     if err != 0:
         raise OSError(err, f"RmStartSession failed ({err})")
-    path_buf = ctypes.create_unicode_buffer(to_extended_path(path))
+    path_buf = ctypes.create_unicode_buffer(_rm_path(path))
     files = (wintypes.LPCWSTR * 1)()
     files[0] = ctypes.cast(path_buf, wintypes.LPCWSTR)
     try:

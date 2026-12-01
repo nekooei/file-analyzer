@@ -129,14 +129,18 @@ def test_restart_manager_sees_an_open_file(tmp_path: Path) -> None:
     path.write_bytes(b"locked")
     fsops = WindowsFsOps()
     assert fsops.is_locked(str(path)) is False
-    proc = subprocess.Popen(  # noqa: S603 - fixed interpreter, no shell
-        [
-            sys.executable,
-            "-c",
-            "import sys, time; open(sys.argv[1], 'rb'); time.sleep(60)",
-            str(path),
-        ]
+    holder = (
+        "import ctypes, sys, time\n"
+        "from ctypes import wintypes\n"
+        "kernel = ctypes.WinDLL('kernel32', use_last_error=True)\n"
+        "kernel.CreateFileW.restype = wintypes.HANDLE\n"
+        "handle = kernel.CreateFileW(sys.argv[1], 0x80000000, 0, None, 3, 0x80, None)\n"
+        "invalid = int(wintypes.HANDLE(-1).value)\n"
+        "if int(handle) == invalid:\n"
+        "    raise SystemExit(ctypes.get_last_error())\n"
+        "time.sleep(60)\n"
     )
+    proc = subprocess.Popen([sys.executable, "-c", holder, str(path)])  # noqa: S603
     try:
         time.sleep(0.8)
         assert fsops.is_locked(str(path)) is True
