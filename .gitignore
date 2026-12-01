@@ -6,9 +6,14 @@ build/
 dist/
 *.egg-info/
 .pytest_cache/
+.mypy_cache/
 .ruff_cache/
 .coverage
+.coverage.*
+coverage.xml
 htmlcov/
+test-results/
+self-test-result.txt
 *.db
 *.db-wal
 *.db-shm

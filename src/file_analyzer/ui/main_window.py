@@ -6,6 +6,7 @@ from pathlib import Path
 from PySide6.QtCore import QModelIndex, QPoint, Qt, QThread, QUrl, Slot
 from PySide6.QtGui import (
     QAction,
+    QCloseEvent,
     QDesktopServices,
     QGuiApplication,
     QStandardItem,
@@ -298,7 +299,11 @@ class MainWindow(QMainWindow):
     def _path_at(self, index: QModelIndex) -> str | None:
         if not index.isValid():
             return None
-        return self.model.itemFromIndex(index.siblingAtColumn(0)).data(PATH_ROLE)
+        item = self.model.itemFromIndex(index.siblingAtColumn(0))
+        if item is None:
+            return None
+        value = item.data(PATH_ROLE)
+        return value if isinstance(value, str) else None
 
     @Slot(QPoint)
     def _context_menu(self, pos: QPoint) -> None:
@@ -320,7 +325,7 @@ class MainWindow(QMainWindow):
         if path:
             _reveal(path)
 
-    def closeEvent(self, event) -> None:  # noqa: N802 (Qt override)
+    def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802 (Qt override)
         if self._worker is not None and self._thread is not None:
             self._worker.cancel()
             self._thread.quit()
