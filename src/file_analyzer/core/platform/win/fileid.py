@@ -104,8 +104,8 @@ def file_identity(path: str, stat_result: os.stat_result | None = None) -> tuple
 
 
 def _load_kernel32() -> ctypes.CDLL:
-    # WinDLL is present only in the Windows ctypes build.
-    loader = ctypes.WinDLL  # type: ignore[attr-defined]
+    # WinDLL exists only in the Windows ctypes build; the Linux stub omits it.
+    loader = getattr(ctypes, "WinDLL")  # noqa: B009
     loaded = loader("kernel32", use_last_error=True)
     if not isinstance(loaded, ctypes.CDLL):
         raise OSError("kernel32 is not available")

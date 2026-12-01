@@ -73,8 +73,8 @@ def detect_media_type(path: str) -> MediaKind:
 
 
 def _load_kernel32() -> ctypes.CDLL:
-    # WinDLL is present only in the Windows ctypes build.
-    loader = ctypes.WinDLL  # type: ignore[attr-defined]
+    # WinDLL exists only in the Windows ctypes build; the Linux stub omits it.
+    loader = getattr(ctypes, "WinDLL")  # noqa: B009
     loaded = loader("kernel32", use_last_error=True)
     if not isinstance(loaded, ctypes.CDLL):
         raise OSError("kernel32 is not available")
@@ -82,7 +82,8 @@ def _load_kernel32() -> ctypes.CDLL:
 
 
 def _last_error() -> int:
-    code = ctypes.get_last_error()  # type: ignore[attr-defined]
+    getter = getattr(ctypes, "get_last_error")  # noqa: B009
+    code = getter()
     if isinstance(code, bool) or not isinstance(code, int):
         return 0
     return code
