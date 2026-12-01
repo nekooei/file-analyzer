@@ -1,1 +1,102 @@
-# file-analyzer
+# File Analyzer
+
+A Windows desktop app (Python + PySide6) that scans a folder or drive, finds
+duplicate files, flags copies that are corrupted, and merges each group into a
+single healthy file. Removed copies go to the Recycle Bin, and every merge is
+previewed (dry run) and logged.
+
+This is milestone 1: the scan engine, corruption checks, a minimal main
+window, and merging to the Recycle Bin. The full design is in the project plan.
+
+## Run it
+
+Requires Python 3.11+ (3.12 recommended) on Windows 10/11.
+
+```powershell
+git clone https://github.com/nekooei/file-analyzer.git
+cd file-analyzer
+py -3.12 -m venv .venv
+.venv\Scripts\activate
+pip install -r requirements.txt
+pip install -e . --no-deps
+
+python -m file_analyzer          # open the GUI (or just: file-analyzer)
+```
+
+1. Click **Browse…**, pick a folder or a drive root (for example `D:\`), then click **Scan**.
+   The scan runs in the background; use **Cancel** to stop it.
+2. Each duplicate group shows its files with a status (OK, Corrupt, Suspect, Not checked)
+   and an action (Keep / Recycle). Double-click a file to open its folder.
+3. Click **Merge duplicates…** to see a dry run of every file that would be recycled and
+   why. Nothing changes until you click **Send N files to Recycle Bin** and confirm.
+
+Headless scan (prints groups; does not change anything):
+
+```powershell
+python -m file_analyzer --scan D:\Photos
+```
+
+Data lives in `%LOCALAPPDATA%\FileAnalyzer\`:
+`catalog.db` (hash/validation cache) and `logs\merge-<id>.jsonl` / `.log` (one per dry run or merge).
+
+## How it works
+
+Scanning pipeline (`src/file_analyzer/core/engine.py`):
+
+1. **Walk** with `os.scandir` and an explicit stack. Symlinks and junctions are skipped, as are
+   `$RECYCLE.BIN` and `System Volume Information`.
+2. **Group by size.** Only files that share a size can be duplicates. Empty files are listed
+   separately and never merged. Hardlinks to the same file are not counted as duplicates.
+3. **Partial hash** (xxHash3 of the head and tail, plus the middle for files over 1 GiB) splits
+   size collisions cheaply.
+4. **Full hash** (BLAKE3-256) confirms identical content. Only identical full hashes form an
+   *Identical copies* group.
+5. **Damaged copies.** Files with near-identical names (`IMG_1.jpg`, `IMG_1 (1).jpg`,
+   `IMG_1 - Copy.jpg`, `Copy of IMG_1.jpg`) are compared byte-for-byte. They are grouped only when
+   the bytes prove they are the same file: one is a truncated prefix of the other, or they are the
+   same size and differ in a few blocks (or in zero-filled blocks). Unrelated files that happen to
+   share a name are never grouped.
+6. **Corruption checks** run once per distinct content:
+   - all files: empty, entirely zero bytes, header does not match the extension, read errors;
+   - images (JPEG, PNG, GIF, BMP, TIFF, WebP): full decode with Pillow, JPEG end marker;
+   - ZIP and Office/OpenDocument/EPUB: central directory, CRC of every member, `[Content_Types].xml`;
+   - PDF: `%PDF-` header, `%%EOF` trailer, `startxref`.
+   Evidence from siblings is added too: a truncated or zero-filled copy is marked corrupt.
+7. **Keeper choice.** The kept copy is the healthiest, then the most complete, then the one with
+   the more original-looking name and shorter path. If no copy is healthy, or two healthy copies
+   differ and it is unclear which is right, the group is marked *No healthy copy* or
+   *Needs review* and is never merged automatically.
+
+Hashes and validation results are cached in SQLite keyed on path, size, and modification time, so
+a rescan of an unchanged drive mostly costs the directory walk.
+
+Merging re-checks each file right before acting on it: it skips the file if it or the kept copy
+changed or disappeared since the scan, and never recycles the kept copy.
+
+## Develop
+
+```powershell
+pip install -r requirements-dev.txt
+pip install -e . --no-deps
+ruff check src tests
+pytest
+```
+
+Layout:
+
+```
+src/file_analyzer/
+  core/            # no Qt imports; unit-tested
+    scanner/       # walk.py, hashing.py, variants.py
+    validate/      # generic.py, images.py, zipfmt.py, pdf.py, registry.py
+    decide/        # scoring.py (keeper choice)
+    actions/       # merge.py (plan, dry run, preflight, Recycle Bin, logs)
+    store/         # catalog.py (SQLite cache)
+    engine.py      # the pipeline
+  ui/              # PySide6 main window, merge dialog, background workers
+tests/
+  unit/  ui/  platform/   # platform/ runs on Windows only
+```
+
+CI (`.github/workflows/ci.yml`) runs lint, a dependency self-test, and the tests on
+`windows-latest` and `ubuntu-latest`.
