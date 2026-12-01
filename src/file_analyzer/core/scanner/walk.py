@@ -112,5 +112,5 @@ def walk(
 def _is_hidden(name: str, st: os.stat_result) -> bool:
     attrs = getattr(st, "st_file_attributes", 0)
     if attrs:
-        return bool(attrs & stat.FILE_ATTRIBUTE_HIDDEN)  # type: ignore[attr-defined]
+        return bool(attrs & stat.FILE_ATTRIBUTE_HIDDEN)
     return name.startswith(".")

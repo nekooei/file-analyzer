@@ -41,15 +41,23 @@ def _headless_scan(path: str, use_cache: bool) -> int:
 
 def _self_test() -> int:
     import blake3  # noqa: F401
-    import send2trash  # noqa: F401
     import xxhash  # noqa: F401
     from PIL import Image  # noqa: F401
     from PySide6.QtWidgets import QApplication  # noqa: F401
 
+    from .core.actions.journal import ACTIONS_SCHEMA_SQL
     from .core.store.catalog import Catalog
     from .core.validate import validate_file  # noqa: F401
 
-    Catalog(":memory:").close()
+    with Catalog(":memory:") as catalog:
+        names = {
+            row[0]
+            for row in catalog.connection.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'"
+            )
+        }
+    assert "action_plan" in names
+    assert "action_op" in ACTIONS_SCHEMA_SQL
     print("self-test ok")
     return 0
 

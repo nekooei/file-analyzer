@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 
 from PySide6.QtCore import QModelIndex, QPoint, Qt, QThread, QUrl, Slot
 from PySide6.QtGui import (
     QAction,
+    QCloseEvent,
     QDesktopServices,
     QGuiApplication,
     QStandardItem,
@@ -29,11 +31,11 @@ from PySide6.QtWidgets import (
 )
 
 from .. import __version__
-from ..core.actions.merge import build_plan
 from ..core.engine import Progress, Stage
 from ..core.models import DuplicateGroup, GroupKind, GroupState, Role, ScanResult, Status
-from ..core.store.catalog import default_data_dir
+from ..core.store.catalog import Catalog, default_data_dir
 from .format import STATE_LABELS, STATUS_COLORS, STATUS_LABELS, human_size
+from .history_dialog import HistoryDialog
 from .merge_dialog import MergeDialog
 from .workers import ScanWorker
 
@@ -107,6 +109,10 @@ class MainWindow(QMainWindow):
         self.path_edit.returnPressed.connect(self.start_scan)
         self.tree.customContextMenuRequested.connect(self._context_menu)
         self.tree.doubleClicked.connect(self._open_location)
+        self.history_action = QAction("History…", self)
+        self.history_action.triggered.connect(self.open_history)
+        self.menuBar().addAction(self.history_action)
+        self._recover_journal()
 
     # -- scanning --------------------------------------------------------------
 
@@ -282,12 +288,38 @@ class MainWindow(QMainWindow):
 
     # -- merge -----------------------------------------------------------------
 
+    def _quarantine_root(self) -> str | None:
+        if sys.platform == "win32":
+            return None
+        root = self.data_dir / "quarantine"
+        root.mkdir(parents=True, exist_ok=True)
+        return str(root)
+
+    def _recover_journal(self) -> None:
+        try:
+            with Catalog(self.data_dir / "catalog.db") as catalog:
+                catalog.recover_actions()
+        except OSError:
+            return
+
+    @Slot()
+    def open_history(self) -> None:
+        dialog = HistoryDialog(self.data_dir / "catalog.db", self.data_dir / "logs", self)
+        dialog.exec()
+        if dialog.undone and self.result is not None and not self.is_scanning():
+            self.start_scan()
+
     @Slot()
     def open_merge(self) -> None:
-        if self.result is None:
+        if self.result is None or self.is_scanning():
             return
-        plan = build_plan(self.result.groups)
-        dialog = MergeDialog(plan, self.data_dir / "logs", self)
+        dialog = MergeDialog(
+            self.result.groups,
+            self.data_dir / "logs",
+            self.data_dir / "catalog.db",
+            self,
+            quarantine_root=self._quarantine_root(),
+        )
         dialog.exec()
         if dialog.executed:
             # Cached hashes make the rescan cheap; it refreshes the view from disk.
@@ -298,7 +330,8 @@ class MainWindow(QMainWindow):
     def _path_at(self, index: QModelIndex) -> str | None:
         if not index.isValid():
             return None
-        return self.model.itemFromIndex(index.siblingAtColumn(0)).data(PATH_ROLE)
+        value = self.model.itemFromIndex(index.siblingAtColumn(0)).data(PATH_ROLE)
+        return value if isinstance(value, str) else None
 
     @Slot(QPoint)
     def _context_menu(self, pos: QPoint) -> None:
@@ -320,7 +353,7 @@ class MainWindow(QMainWindow):
         if path:
             _reveal(path)
 
-    def closeEvent(self, event) -> None:  # noqa: N802 (Qt override)
+    def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802 (Qt override)
         if self._worker is not None and self._thread is not None:
             self._worker.cancel()
             self._thread.quit()

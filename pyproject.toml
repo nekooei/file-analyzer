@@ -19,7 +19,6 @@ dependencies = [
     "xxhash>=3.4",
     "blake3>=0.4",
     "Pillow>=10.3",
-    "Send2Trash>=1.8.3",
 ]
 
 [project.optional-dependencies]
@@ -27,6 +26,8 @@ dev = [
     "pytest>=8",
     "pytest-qt>=4.4",
     "ruff>=0.5",
+    "hypothesis>=6.100",
+    "mypy>=2.4.1",
 ]
 
 [project.gui-scripts]
@@ -40,6 +41,25 @@ testpaths = ["tests"]
 pythonpath = ["src", "tests"]
 qt_api = "pyside6"
 addopts = "-ra"
+markers = [
+    "windows: Windows platform tests; skipped unless sys.platform == 'win32'",
+]
+
+[tool.mypy]
+python_version = "3.12"
+mypy_path = "src"
+files = ["src/file_analyzer"]
+warn_unused_configs = true
+pretty = true
+show_error_codes = true
+
+[[tool.mypy.overrides]]
+module = ["file_analyzer.core", "file_analyzer.core.*"]
+strict = true
+
+[[tool.mypy.overrides]]
+module = ["blake3", "xxhash"]
+ignore_missing_imports = true
 
 [tool.ruff]
 line-length = 100
