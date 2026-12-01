@@ -27,8 +27,10 @@ python -m file_analyzer          # open the GUI (or just: file-analyzer)
    The scan runs in the background; use **Cancel** to stop it.
 2. Each duplicate group shows its files with a status (OK, Corrupt, Suspect, Not checked)
    and an action (Keep / Recycle). Double-click a file to open its folder.
-3. Click **Merge duplicates…** to see a dry run of every file that would be recycled and
-   why. Nothing changes until you click **Send N files to Recycle Bin** and confirm.
+3. Click **Merge duplicates…** to preview a dry run. Choose what happens to the removed
+   copies: Recycle Bin (the default), a quarantine folder, or a hardlink when every copy is
+   on the same NTFS volume. Nothing changes until you confirm. **History…** lists past merges,
+   opens each plan's log, and can undo a merge.
 
 Headless scan (prints groups; does not change anything):
 
@@ -37,7 +39,8 @@ python -m file_analyzer --scan D:\Photos
 ```
 
 Data lives in `%LOCALAPPDATA%\FileAnalyzer\`:
-`catalog.db` (hash/validation cache) and `logs\merge-<id>.jsonl` / `.log` (one per dry run or merge).
+`catalog.db` (hash/validation cache and the action journal) and `logs\plan-<id>.log` / `.json`
+(one human log and one JSON log per dry run or merge).
 
 ## How it works
 
@@ -70,8 +73,12 @@ Scanning pipeline (`src/file_analyzer/core/engine.py`):
 Hashes and validation results are cached in SQLite keyed on path, size, and modification time, so
 a rescan of an unchanged drive mostly costs the directory walk.
 
-Merging re-checks each file right before acting on it: it skips the file if it or the kept copy
-changed or disappeared since the scan, and never recycles the kept copy.
+Merging builds an action plan, pre-flights it, and runs it one operation at a time through a
+journal in `catalog.db`. A crash mid-merge is resolved on the next launch. Removed copies go to
+the Recycle Bin by default; quarantine and same-volume hardlinks are the other choices. The plan
+refuses protected paths, unverified files, groups that need review or have no healthy copy, and
+anything that would remove the last copy. Corrupt copies are never hardlinked or permanently
+deleted. Each plan can be undone from History.
 
 ## Develop
 
@@ -115,7 +122,8 @@ src/file_analyzer/
     scanner/       # walk.py, hashing.py, variants.py
     validate/      # generic.py, images.py, zipfmt.py, pdf.py, registry.py
     decide/        # scoring.py (keeper choice)
-    actions/       # merge.py (plan, dry run, preflight, Recycle Bin, logs)
+    actions/       # plan, preflight, journaled execute, undo, logs
+    platform/      # Recycle Bin, hardlinks, Restart Manager
     store/         # catalog.py (SQLite cache)
     engine.py      # the pipeline
   ui/              # PySide6 main window, merge dialog, background workers

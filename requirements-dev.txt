@@ -2,6 +2,7 @@
 pytest>=8
 pytest-qt>=4.4
 ruff>=0.5
+hypothesis>=6.100
 mypy>=2.4.1
 import-linter>=2.17
 pyinstaller>=6.22.3

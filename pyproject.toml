@@ -19,7 +19,6 @@ dependencies = [
     "xxhash>=3.4",
     "blake3>=0.4",
     "Pillow>=10.3",
-    "Send2Trash>=1.8.3",
 ]
 
 [project.optional-dependencies]
@@ -27,6 +26,7 @@ dev = [
     "pytest>=8",
     "pytest-qt>=4.4",
     "ruff>=0.5",
+    "hypothesis>=6.100",
     "mypy>=2.4.1",
     "import-linter>=2.17",
     "pyinstaller>=6.22.3",
@@ -43,6 +43,9 @@ testpaths = ["tests"]
 pythonpath = ["src", "tests"]
 qt_api = "pyside6"
 addopts = "-ra"
+markers = [
+    "windows: Windows platform tests; skipped unless sys.platform == 'win32'",
+]
 
 [tool.ruff]
 line-length = 100

@@ -11,12 +11,15 @@ pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="Windows only")
 
 
 def test_recycle_bin_roundtrip(tmp_path: Path) -> None:
-    from file_analyzer.core.actions.merge import default_trash
+    from file_analyzer.core.platform.fsops import WindowsFsOps
 
-    p = tmp_path / "to-recycle.txt"
-    p.write_text("bye")
-    default_trash(str(p))
-    assert not p.exists()
+    path = tmp_path / "to-recycle.txt"
+    path.write_text("bye")
+    fsops = WindowsFsOps()
+    ticket = fsops.recycle(str(path))
+    assert not path.exists()
+    fsops.restore_from_recycle(str(path), ticket.deleted_at_unix)
+    assert path.read_text() == "bye"
 
 
 def test_unicode_and_persian_names(tmp_path: Path) -> None:

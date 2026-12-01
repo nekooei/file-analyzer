@@ -78,18 +78,34 @@ def _headless_scan(path: str, use_cache: bool) -> int:
 
 def _self_test(output: Path | None = None) -> int:
     import blake3  # noqa: F401
-    import send2trash  # noqa: F401
     import xxhash  # noqa: F401
     from PIL import Image  # noqa: F401
     from PySide6.QtWidgets import QApplication  # noqa: F401
 
     # Static imports so PyInstaller can see the modules. importlib strings
     # are invisible to its analysis and drop out of the frozen build.
+    import file_analyzer.core.actions.errors as action_errors
+    import file_analyzer.core.actions.executor as action_executor
+    import file_analyzer.core.actions.fsutil as action_fsutil
+    import file_analyzer.core.actions.hashing as action_hashing
+    import file_analyzer.core.actions.journal as action_journal
     import file_analyzer.core.actions.merge as merge
+    import file_analyzer.core.actions.models as action_models
+    import file_analyzer.core.actions.paths as action_paths
+    import file_analyzer.core.actions.perform as action_perform
+    import file_analyzer.core.actions.plan as action_plan
+    import file_analyzer.core.actions.planlog as action_planlog
+    import file_analyzer.core.actions.preflight as action_preflight
+    import file_analyzer.core.actions.undo as action_undo
     import file_analyzer.core.cancel as cancel
     import file_analyzer.core.decide.scoring as scoring
     import file_analyzer.core.engine as engine
     import file_analyzer.core.models as models
+    import file_analyzer.core.platform.fsops as fsops
+    import file_analyzer.core.platform.win.links as win_links
+    import file_analyzer.core.platform.win.paths as win_paths
+    import file_analyzer.core.platform.win.recycle as win_recycle
+    import file_analyzer.core.platform.win.restart_manager as win_restart
     import file_analyzer.core.scanner.hashing as hashing
     import file_analyzer.core.scanner.variants as variants
     import file_analyzer.core.scanner.walk as walk
@@ -99,16 +115,34 @@ def _self_test(output: Path | None = None) -> int:
     import file_analyzer.core.validate.pdf as pdf
     import file_analyzer.core.validate.registry as registry
     import file_analyzer.core.validate.zipfmt as zipfmt
+    import file_analyzer.ui.history_dialog as history_dialog
     import file_analyzer.ui.main_window as main_window
     import file_analyzer.ui.merge_dialog as merge_dialog
     import file_analyzer.ui.workers as workers
 
     imported = (
+        action_errors,
+        action_executor,
+        action_fsutil,
+        action_hashing,
+        action_journal,
         merge,
+        action_models,
+        action_paths,
+        action_perform,
+        action_plan,
+        action_planlog,
+        action_preflight,
+        action_undo,
         cancel,
         scoring,
         engine,
         models,
+        fsops,
+        win_links,
+        win_paths,
+        win_recycle,
+        win_restart,
         hashing,
         variants,
         walk,
@@ -118,6 +152,7 @@ def _self_test(output: Path | None = None) -> int:
         pdf,
         registry,
         zipfmt,
+        history_dialog,
         main_window,
         merge_dialog,
         workers,
@@ -125,10 +160,21 @@ def _self_test(output: Path | None = None) -> int:
     if any(not module.__name__.startswith("file_analyzer.") for module in imported):
         raise RuntimeError("package import failed")
 
+    from file_analyzer.core.actions.journal import ACTIONS_SCHEMA_SQL
     from file_analyzer.core.store.catalog import Catalog
     from file_analyzer.core.validate import validate_file  # noqa: F401
 
-    Catalog(":memory:").close()
+    with Catalog(":memory:") as catalog:
+        names = {
+            row[0]
+            for row in catalog.connection.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'"
+            )
+        }
+    if "action_plan" not in names or "action_op" not in names:
+        raise RuntimeError("action journal tables missing")
+    if "action_op" not in ACTIONS_SCHEMA_SQL:
+        raise RuntimeError("action journal schema missing")
     _publish(SELF_TEST_OK, output)
     return 0
 
