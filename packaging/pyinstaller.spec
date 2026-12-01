@@ -13,32 +13,35 @@ binaries = []
 binaries += collect_dynamic_libs("blake3")
 binaries += collect_dynamic_libs("xxhash")
 binaries += collect_dynamic_libs("PIL")
+binaries += collect_dynamic_libs("pikepdf")
 
-# send2trash's Windows package cannot be imported on other platforms
-# (platform.version() is not numeric), but the source still has to ship in
-# the Windows bundle. PyInstaller follows the platform branches when it
-# analyzes the import; list them as well so a partial analysis cannot drop them.
-send2trash_hidden = [
-    "send2trash",
-    "send2trash.exceptions",
-    "send2trash.util",
-    "send2trash.plat_gio",
-    "send2trash.plat_other",
-    "send2trash.win",
-    "send2trash.win.legacy",
-    "send2trash.win.modern",
-    "send2trash.win.IFileOperationProgressSink",
-    "send2trash.mac",
-    "send2trash.mac.legacy",
-    "send2trash.mac.modern",
+# ctypes wrappers for the Recycle Bin, hardlinks, and Restart Manager. They
+# have no extension module; listing them keeps a partial analysis from dropping
+# the Windows-only call sites.
+windows_hidden = [
+    "file_analyzer.core.platform.win",
+    "file_analyzer.core.platform.win.links",
+    "file_analyzer.core.platform.win.paths",
+    "file_analyzer.core.platform.win.recycle",
+    "file_analyzer.core.platform.win.restart_manager",
 ]
 
 hidden = [
     *collect_submodules("file_analyzer"),
     *collect_submodules("PIL"),
-    *send2trash_hidden,
+    *collect_submodules("pikepdf"),
+    *collect_submodules("pypdf"),
+    *collect_submodules("olefile"),
+    *collect_submodules("mutagen"),
+    *collect_submodules("py7zr"),
+    *windows_hidden,
     "blake3",
     "xxhash",
+    "pikepdf",
+    "pypdf",
+    "olefile",
+    "mutagen",
+    "py7zr",
     "PySide6.QtCore",
     "PySide6.QtGui",
     "PySide6.QtWidgets",

@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import io
 import os
-import random
 import zipfile
 from pathlib import Path
 
@@ -46,21 +45,27 @@ def make_zip(members: dict[str, bytes] | None = None) -> bytes:
 
 
 def make_docx() -> bytes:
+    paragraph = b"<w:p><w:r><w:t>Hello</w:t></w:r></w:p>"
+    document = b"<w:document xmlns:w='urn:w'>" + paragraph * 40 + b"</w:document>"
     return make_zip(
         {
-            "[Content_Types].xml": b"<?xml version='1.0'?><Types/>",
-            "word/document.xml": b"<w:document/>" * 50,
+            "[Content_Types].xml": b"<?xml version='1.0'?><Types></Types>",
+            "word/document.xml": document,
         }
     )
 
 
-def make_pdf() -> bytes:
-    return (
-        b"%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n"
-        b"2 0 obj<</Type/Pages/Kids[]/Count 0>>endobj\n"
-        b"xref\n0 3\n0000000000 65535 f \n0000000009 00000 n \n0000000052 00000 n \n"
-        b"trailer<</Size 3/Root 1 0 R>>\nstartxref\n95\n%%EOF\n"
-    )
+def make_pdf(padding: int = 0) -> bytes:
+    """A PDF pikepdf accepts. ``padding`` adds a non-page stream so copies can be large."""
+    import pikepdf
+
+    pdf = pikepdf.new()
+    pdf.add_blank_page(page_size=(612, 792))
+    if padding:
+        pdf.Root["/Padding"] = pikepdf.Stream(pdf, bytes((i % 251) + 1 for i in range(padding)))
+    buf = io.BytesIO()
+    pdf.save(buf)
+    return buf.getvalue()
 
 
 def write(path: Path, data: bytes) -> Path:
@@ -77,19 +82,19 @@ def corpus(tmp_path: Path) -> Path:
 def build_corpus(root: Path) -> Path:
     """A small tree with exact duplicates, damaged copies and unrelated files."""
     photo = make_jpeg((256, 192), seed=1)
-    doc = make_pdf()
+    doc = make_pdf(200_000)
     # Exact duplicate group of three.
     write(root / "Photos" / "beach.jpg", photo)
     write(root / "Backup" / "beach.jpg", photo)
     write(root / "Downloads" / "beach (1).jpg", photo)
     # Truncated copy of the same photo with a copy-style name -> variant group.
     write(root / "Old" / "beach - Copy.jpg", photo[: len(photo) // 2])
-    # Same-size copy of a PDF where the tail got zero-filled.
-    big_pdf = doc + b"%" + random.Random(1).randbytes(200_000) + b"\n" + doc[-30:]
-    write(root / "Docs" / "report.pdf", big_pdf)
-    damaged = bytearray(big_pdf)
-    damaged[8192:16384] = b"\x00" * 8192
-    damaged[-200:] = b"\x00" * 200
+    # Same-size copy of a PDF where a span and the trailer got zero-filled.
+    write(root / "Docs" / "report.pdf", doc)
+    damaged = bytearray(doc)
+    mid = max(4096, (len(damaged) // 2) // 4096 * 4096)
+    damaged[mid : mid + 8192] = b"\x00" * 8192
+    damaged[-512:] = b"\x00" * 512
     write(root / "USB" / "report.pdf", bytes(damaged))
     # Exact duplicates that are both corrupt (all zero).
     write(root / "a" / "zeros.bin", b"\x00" * 5000)

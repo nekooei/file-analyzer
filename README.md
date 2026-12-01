@@ -24,7 +24,8 @@ python -m file_analyzer          # open the GUI (or just: file-analyzer)
 ```
 
 1. Click **Browse…**, pick a folder or a drive root (for example `D:\`), then click **Scan**.
-   The scan runs in the background; use **Cancel** to stop it.
+   Leave **Deep check** off for a quicker pass; turn it on to fully decode media and verify
+   FLAC checksums. The scan runs in the background; use **Cancel** to stop it.
 2. Each duplicate group shows its files with a status (OK, Corrupt, Suspect, Not checked)
    and an action (Keep / Recycle). Double-click a file to open its folder.
 3. Click **Merge duplicates…** to preview a dry run. Choose what happens to the removed
@@ -104,9 +105,10 @@ dist\FileAnalyzer\FileAnalyzer.exe --self-test
 ```
 
 `--self-test` imports the core packages and the runtime dependencies (PySide6, Pillow,
-Send2Trash, blake3, xxhash), opens an in-memory catalog, prints `self-test ok`, and
-exits 0. A windowed build has no console, so it also writes that line beside the
-executable as `self-test-result.txt` and returns a non-zero exit code on failure.
+pikepdf, pypdf, olefile, mutagen, py7zr, blake3, xxhash), opens an in-memory catalog,
+validates one file through the spawn process pool, prints `self-test ok`, and exits 0.
+A windowed build has no console, so it also writes that line beside the executable as
+`self-test-result.txt` and returns a non-zero exit code on failure.
 
 The tag workflow (`.github/workflows/release.yml`, tags `v*`) builds that folder, an
 Inno Setup per-user installer (`packaging/installer.iss`: Start menu entry, uninstaller,
@@ -120,7 +122,7 @@ Layout:
 src/file_analyzer/
   core/            # no Qt imports; unit-tested
     scanner/       # walk.py, hashing.py, variants.py
-    validate/      # generic.py, images.py, zipfmt.py, pdf.py, registry.py
+    validate/      # images, pdf, office, zip, archives, media, text, compare, pool
     decide/        # scoring.py (keeper choice)
     actions/       # plan, preflight, journaled execute, undo, logs
     platform/      # Recycle Bin, hardlinks, Restart Manager

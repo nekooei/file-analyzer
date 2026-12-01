@@ -12,8 +12,6 @@ import uuid
 from dataclasses import dataclass
 from typing import Protocol
 
-from file_analyzer.core.actions.errors import RecycleError
-
 
 @dataclass(frozen=True, slots=True)
 class RecycleTicket:
@@ -88,6 +86,8 @@ class PosixFsOps:
         self.trash_root = trash_root
 
     def recycle(self, path: str) -> RecycleTicket:
+        from file_analyzer.core.actions.errors import RecycleError
+
         src = os.path.abspath(path)
         if not os.path.isfile(src):
             raise RecycleError(f"file not found: {src}")
@@ -109,6 +109,8 @@ class PosixFsOps:
         return RecycleTicket(src, deleted, info.st_size, storage)
 
     def restore_from_recycle(self, original_path: str, deleted_after: float) -> None:
+        from file_analyzer.core.actions.errors import RecycleError
+
         target = os.path.abspath(original_path)
         if os.path.exists(target):
             raise RecycleError(f"restore destination already exists: {target}")

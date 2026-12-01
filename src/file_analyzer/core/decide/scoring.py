@@ -6,36 +6,61 @@ import os
 
 from ..models import DuplicateGroup, GroupKind, GroupMember, GroupState, Role, Status
 from ..scanner.variants import is_copy_name
+from .rules import KeeperRules, folder_rank
 
 
-def _location_score(m: GroupMember) -> tuple[int, int, int, int]:
-    """Tie-breakers: prefer original-looking names, shallow paths, older files."""
+def _location_score(m: GroupMember, rules: KeeperRules) -> tuple[int, int, int, int, int]:
+    """Tie-breakers: preferred folder, original-looking names, shallow paths, older files.
+
+    With no preferred folders the first key is 0 for every member, so the rest of
+    the ordering matches the historical location score.
+    """
     path = m.entry.path
     name = os.path.basename(path)
     depth = path.count(os.sep)
-    return (0 if is_copy_name(name) else 1, -depth, -len(path), -m.entry.mtime_ns)
+    if rules.preferred_folders:
+        rank = folder_rank(path, rules.preferred_folders)
+        pref = -1 if rank is None else len(rules.preferred_folders) - rank
+    else:
+        pref = 0
+    return (pref, 0 if is_copy_name(name) else 1, -depth, -len(path), -m.entry.mtime_ns)
 
 
-def _variant_score(m: GroupMember) -> tuple[int, int, tuple[int, int, int, int]]:
+def _variant_score(
+    m: GroupMember, rules: KeeperRules
+) -> tuple[int, int, tuple[int, int, int, int, int]]:
     # Validation dominates; then completeness (a truncated copy is smaller).
-    return (m.status.rank, m.entry.size, _location_score(m))
+    return (m.status.rank, m.entry.size, _location_score(m, rules))
 
 
-def assign_roles(group: DuplicateGroup) -> DuplicateGroup:
+def assign_roles(group: DuplicateGroup, rules: KeeperRules | None = None) -> DuplicateGroup:
+    active = rules or KeeperRules()
     for m in group.members:
         m.role = Role.UNDECIDED
         m.reason = ""
     if group.kind is GroupKind.EXACT:
-        _assign_exact(group)
+        _assign_exact(group, active)
     else:
-        _assign_variant(group)
+        _assign_variant(group, active)
+    _protect(group, active)
     return group
 
 
-def _assign_exact(group: DuplicateGroup) -> None:
-    keeper = max(group.members, key=_location_score)
+def _protect(group: DuplicateGroup, rules: KeeperRules) -> None:
+    """Never mark a copy inside a protected folder for removal."""
+    folders = rules.protected_folders + rules.never_remove_from
+    if not folders:
+        return
+    for m in group.members:
+        if m.role is Role.REMOVE and folder_rank(m.entry.path, folders) is not None:
+            m.role = Role.UNDECIDED
+            m.reason = "Never remove from this folder"
+
+
+def _assign_exact(group: DuplicateGroup, rules: KeeperRules) -> None:
+    keeper = max(group.members, key=lambda m: _location_score(m, rules))
     keeper.role = Role.KEEP
-    keeper.reason = "Best location/name among identical copies"
+    keeper.reason = _with_preference("Best location/name among identical copies", keeper, rules)
     for m in group.members:
         if m is not keeper:
             m.role = Role.REMOVE
@@ -46,8 +71,8 @@ def _assign_exact(group: DuplicateGroup) -> None:
         group.note = f"All copies share the same {keeper.status.value} content"
 
 
-def _assign_variant(group: DuplicateGroup) -> None:
-    ranked = sorted(group.members, key=_variant_score, reverse=True)
+def _assign_variant(group: DuplicateGroup, rules: KeeperRules) -> None:
+    ranked = sorted(group.members, key=lambda m: _variant_score(m, rules), reverse=True)
     keeper = ranked[0]
     if keeper.status.rank < Status.UNSUPPORTED.rank:
         group.state = GroupState.NO_HEALTHY_COPY
@@ -55,7 +80,7 @@ def _assign_variant(group: DuplicateGroup) -> None:
         keeper.reason = "Least damaged copy (not healthy)"
         return
     keeper.role = Role.KEEP
-    keeper.reason = "Healthiest and most complete copy"
+    keeper.reason = _with_preference("Healthiest and most complete copy", keeper, rules)
     review: list[str] = []
     for m in ranked[1:]:
         if m.content_id == keeper.content_id:
@@ -78,3 +103,10 @@ def _assign_variant(group: DuplicateGroup) -> None:
                 m.role = Role.UNDECIDED
     else:
         group.state = GroupState.READY
+
+
+def _with_preference(reason: str, member: GroupMember, rules: KeeperRules) -> str:
+    rank = folder_rank(member.entry.path, rules.preferred_folders)
+    if rank is None:
+        return reason
+    return f"{reason}; preferred folder rule {rank + 1}"

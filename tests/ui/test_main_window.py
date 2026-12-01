@@ -29,6 +29,7 @@ def _scan(qtbot, window: MainWindow, root: Path) -> None:
 
 
 def test_scan_populates_tree(qtbot, window: MainWindow, corpus: Path) -> None:
+    assert window.deep_check.isChecked() is False
     _scan(qtbot, window, corpus)
     assert window.result is not None
     assert window.model.rowCount() == 3
@@ -42,6 +43,14 @@ def test_scan_populates_tree(qtbot, window: MainWindow, corpus: Path) -> None:
     assert window.merge_btn.isEnabled()
     assert window.scan_btn.isEnabled()
     assert (tmp := window.data_dir / "catalog.db").exists(), tmp
+
+
+def test_deep_check_scans(qtbot, window: MainWindow, corpus: Path) -> None:
+    window.deep_check.setChecked(True)
+    _scan(qtbot, window, corpus)
+    assert window.result is not None
+    assert window.model.rowCount() == 3
+    assert window.scan_btn.isEnabled()
 
 
 def test_cancel_returns_to_idle(qtbot, window: MainWindow, corpus: Path) -> None:

@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from typing import TypeVar
 
 from .cancel import CancelToken
+from .decide.rules import KeeperRules
 from .decide.scoring import assign_roles
 from .models import (
     DuplicateGroup,
@@ -24,7 +25,10 @@ from .models import (
 from .scanner import hashing, variants
 from .scanner.walk import WalkOptions, walk
 from .store.catalog import CachedFile, Catalog
-from .validate.registry import validate_file, validator_version
+from .validate.base import Mode
+from .validate.compare import compare_copies
+from .validate.pool import validate_many
+from .validate.registry import validator_version
 
 T = TypeVar("T")
 R = TypeVar("R")
@@ -60,6 +64,9 @@ class ScanOptions:
     # pairwise comparison would be quadratic and such names are rarely copies.
     max_variant_bucket: int = 32
     progress_interval: float = 0.1
+    mode: Mode = Mode.QUICK
+    validation_timeout: float = 30.0
+    rules: KeeperRules | None = None
 
 
 class _Throttle:
@@ -189,7 +196,7 @@ class ScanEngine:
             self._validate(groups, units, components, cache, cancel, emit, result)
 
         for g in groups:
-            assign_roles(g)
+            assign_roles(g, self.options.rules)
         groups.sort(key=lambda g: (g.reclaimable, g.total_size), reverse=True)
         result.groups = groups
         emit(Progress(Stage.DONE, 1, 1), force=True)
@@ -355,24 +362,51 @@ class ScanEngine:
                 c is not None
                 and c.validation is not None
                 and c.matches(f.size, f.mtime_ns)
-                and c.validation.version == validator_version(f.path)
+                and c.validation.version == validator_version(f.path, self.options.mode)
             ):
                 verdicts[uid] = c.validation
                 result.stats.cache_hits += 1
             else:
                 todo.append((uid, f))
 
-        for (uid, _f), verdict in self._parallel(
-            todo,
-            lambda t: validate_file(t[1].path, t[1].size),
-            Stage.VALIDATE,
-            cancel,
-            emit,
-            result,
-            key=lambda t: t[1].path,
-        ):
-            verdicts[uid] = verdict
-            result.stats.validated += 1
+        if todo:
+            total = len(todo)
+            emit(Progress(Stage.VALIDATE, 0, total), force=True)
+            by_path = {f.path: uid for uid, f in todo}
+            workers = max(1, min(4, self.options.workers))
+            done = 0
+            results = validate_many(
+                (f.path for _uid, f in todo),
+                mode=self.options.mode,
+                timeout=self.options.validation_timeout,
+                max_workers=workers,
+                max_tasks_per_child=32,
+            )
+            try:
+                for path, verdict in results:
+                    cancel.raise_if_cancelled()
+                    content_id = by_path.get(str(path))
+                    if content_id is None:
+                        content_id = by_path.get(os.path.abspath(path))
+                    if content_id is None:
+                        result.errors.append((str(path), "validation result had no matching file"))
+                        continue
+                    verdicts[content_id] = verdict
+                    result.stats.validated += 1
+                    done += 1
+                    emit(Progress(Stage.VALIDATE, done, total, str(path)))
+            finally:
+                results.close()
+            for uid, f in todo:
+                if uid not in verdicts:
+                    verdicts[uid] = ValidationResult(
+                        Status.ERROR,
+                        "pool",
+                        "validation produced no result",
+                        validator_version(f.path, self.options.mode),
+                        ("validation produced no result",),
+                    )
+            emit(Progress(Stage.VALIDATE, total, total), force=True)
         if self.catalog is not None and todo:
             self.catalog.store_validations(
                 (f.path, f.size, f.mtime_ns, verdicts[uid]) for uid, f in todo if uid in verdicts
@@ -412,8 +446,97 @@ class ScanEngine:
                     )
 
         for g in groups:
+            _apply_copy_comparison(g, verdicts, relative, prefix_of)
+
+        for g in groups:
             for m in g.members:
                 found = [v for v in (verdicts.get(m.content_id),) if v] + relative[m.content_id]
                 if found:
                     m.validation = ValidationResult.worst(found)
                 m.prefix_of = prefix_of.get(m.content_id, set())
+
+
+def _apply_copy_comparison(
+    group: DuplicateGroup,
+    verdicts: dict[int, ValidationResult],
+    relative: dict[int, list[ValidationResult]],
+    prefix_of: dict[int, set[int]],
+) -> None:
+    """Majority vote, 64 KiB block diffs, and image similarity across a variant group."""
+    if group.kind is not GroupKind.VARIANT or len(group.members) < 2:
+        return
+    paths = [m.entry.path for m in group.members]
+    content_of = {m.entry.path: m.content_id for m in group.members}
+    statuses = {
+        m.entry.path: verdicts[m.content_id].status
+        for m in group.members
+        if m.content_id in verdicts
+    }
+    try:
+        findings = compare_copies(paths, statuses=statuses)
+    except OSError:
+        return
+    for finding in findings:
+        content = content_of.get(finding.path)
+        if content is None:
+            continue
+        if finding.truncated_of:
+            other = content_of.get(finding.truncated_of)
+            if other is not None:
+                prefix_of[content].add(other)
+            name = os.path.basename(finding.truncated_of)
+            relative[content].append(
+                ValidationResult(
+                    Status.CORRUPT,
+                    "compare",
+                    f"Truncated copy of {name}",
+                    evidence=finding.evidence,
+                )
+            )
+        if finding.zero_or_pattern_chunks:
+            n = len(finding.zero_or_pattern_chunks)
+            relative[content].append(
+                ValidationResult(
+                    Status.CORRUPT,
+                    "compare",
+                    f"{n} blocks zero-filled or repetitive where a sibling has data",
+                    evidence=finding.evidence,
+                )
+            )
+        if finding.minority_chunks:
+            n = len(finding.minority_chunks)
+            relative[content].append(
+                ValidationResult(
+                    Status.SUSPECT,
+                    "compare",
+                    f"Disagrees with the majority of copies in {n} blocks",
+                    evidence=finding.evidence,
+                )
+            )
+        if finding.image_decode_failed:
+            relative[content].append(
+                ValidationResult(
+                    Status.CORRUPT,
+                    "compare",
+                    "Image decode failed while another copy was compared",
+                    evidence=finding.evidence,
+                )
+            )
+        if finding.image_band_damage:
+            relative[content].append(
+                ValidationResult(
+                    Status.SUSPECT,
+                    "compare",
+                    "Image has a uniform gray or black band along the bottom",
+                    evidence=finding.evidence,
+                )
+            )
+        if finding.garbage_appended:
+            relative[content].append(
+                ValidationResult(
+                    Status.CORRUPT,
+                    "compare",
+                    "Trailing bytes after a valid shorter copy",
+                    evidence=finding.evidence,
+                )
+            )
