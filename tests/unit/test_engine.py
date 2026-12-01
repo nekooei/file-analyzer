@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from file_analyzer.core.cancel import CancelledError, CancelToken
-from file_analyzer.core.engine import Progress, ScanEngine
+from file_analyzer.core.engine import Progress, ScanEngine, Stage, worker_count
 from file_analyzer.core.models import GroupKind, GroupState, Role, Status
 from file_analyzer.core.store.catalog import Catalog
 
@@ -123,6 +123,68 @@ def test_cancel_during_progress(corpus: Path) -> None:
 
     with pytest.raises(CancelledError):
         ScanEngine().scan(str(corpus), cancel=token, progress=on_progress)
+
+
+def test_worker_count_override() -> None:
+    assert worker_count(0, background=True, cpu=8) == 1
+    assert worker_count(4, background=True, cpu=8) == 1
+    assert worker_count(3, background=False, cpu=8) == 3
+    assert worker_count(0, background=False, cpu=8) == 8
+    assert worker_count(0, background=False, cpu=32) == 8
+
+
+def test_renamed_file_keeps_its_cached_hash(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "tree"
+    root.mkdir()
+    (root / "a.bin").write_bytes(b"a" * 8000)
+    (root / "b.bin").write_bytes(b"a" * 8000)
+
+    def ident(path: str, _stat: object) -> tuple[int, int]:
+        name = os.path.basename(path)
+        if name in {"a.bin", "a-moved.bin"}:
+            return 11, 1001
+        if name == "b.bin":
+            return 11, 1002
+        return 0, 0
+
+    monkeypatch.setattr("file_analyzer.core.scanner.walk._cache_identity", ident)
+    db = tmp_path / "catalog.db"
+    with Catalog(db) as cat:
+        first = ScanEngine(cat).scan(str(root))
+    assert first.stats.hashed_full == 2
+    assert first.stats.hashed_partial == 2
+
+    (root / "a.bin").rename(root / "a-moved.bin")
+    with Catalog(db) as cat:
+        second = ScanEngine(cat).scan(str(root))
+    assert second.stats.hashed_partial == 0
+    assert second.stats.hashed_full == 0
+    assert second.stats.cache_hits > 0
+
+
+def test_resume_does_not_rehash_files_saved_before_cancel(corpus: Path, tmp_path: Path) -> None:
+    db = tmp_path / "catalog.db"
+    token = CancelToken()
+
+    def on_progress(progress: Progress) -> None:
+        if progress.stage == Stage.FULL and progress.done >= 1:
+            token.cancel()
+
+    with Catalog(db) as cat:
+        with pytest.raises(CancelledError):
+            ScanEngine(cat).scan(str(corpus), cancel=token, progress=on_progress)
+        session = cat.resumable_session()
+        assert session is not None and session.status == "cancelled"
+        saved = cat.connection.execute(
+            "SELECT COUNT(*) FROM file_cache WHERE full_hash IS NOT NULL"
+        ).fetchone()
+        assert saved is not None and int(saved[0]) >= 1
+    with Catalog(db) as cat:
+        second = ScanEngine(cat).scan(str(corpus))
+        assert second.stats.cache_hits >= 1
+        assert cat.resumable_session() is None
 
 
 def test_hardlinks_are_not_duplicates(tmp_path: Path) -> None:

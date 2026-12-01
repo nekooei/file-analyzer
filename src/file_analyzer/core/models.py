@@ -33,6 +33,9 @@ class FileEntry:
     mtime_ns: int
     partial_hash: str | None = None
     full_hash: str | None = None
+    # NTFS volume serial and file index. Both 0 when the platform has no file id.
+    volume_id: int = 0
+    file_ref: int = 0
 
 
 @dataclass(slots=True, frozen=True)

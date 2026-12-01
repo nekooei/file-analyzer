@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from file_analyzer.core.decide.rules import KeeperRules
+from file_analyzer.core.decide.rules import KeeperRule, KeeperRules, RuleKind, rules_from_list
 from file_analyzer.core.decide.scoring import assign_roles
 from file_analyzer.core.models import (
     DuplicateGroup,
@@ -165,6 +165,73 @@ def test_default_rules_keep_the_original_name() -> None:
     assert group.keeper is not None
     assert group.keeper.entry.path == "C:/img.jpg"
     assert group.keeper.reason == "Best location/name among identical copies"
+
+
+def test_empty_rule_list_matches_the_default_keeper() -> None:
+    group = DuplicateGroup(
+        GroupKind.EXACT,
+        "k",
+        [
+            _member("C:/deep/nested/img (1).jpg", Status.OK, mtime_ns=1),
+            _member("C:/img.jpg", Status.OK, mtime_ns=9),
+        ],
+    )
+    assign_roles(group, rules_from_list(()))
+    assert group.keeper is not None
+    assert group.keeper.entry.path == "C:/img.jpg"
+
+
+def test_rule_order_chooses_newest_or_shortest() -> None:
+    members = [
+        _member("C:/img.jpg", Status.OK, mtime_ns=1),
+        _member("C:/deep/nested/img.jpg", Status.OK, mtime_ns=99),
+    ]
+    newest = DuplicateGroup(GroupKind.EXACT, "k", [members[0], members[1]])
+    shortest = DuplicateGroup(
+        GroupKind.EXACT,
+        "k",
+        [
+            _member("C:/img.jpg", Status.OK, mtime_ns=1),
+            _member("C:/deep/nested/img.jpg", Status.OK, mtime_ns=99),
+        ],
+    )
+    assign_roles(
+        newest,
+        rules_from_list(
+            (KeeperRule(RuleKind.PREFER_NEWEST), KeeperRule(RuleKind.PREFER_SHORTEST))
+        ),
+    )
+    assign_roles(
+        shortest,
+        rules_from_list(
+            (KeeperRule(RuleKind.PREFER_SHORTEST), KeeperRule(RuleKind.PREFER_NEWEST))
+        ),
+    )
+    assert newest.keeper is not None and newest.keeper.entry.path.endswith("nested/img.jpg")
+    assert shortest.keeper is not None and shortest.keeper.entry.path == "C:/img.jpg"
+
+
+def test_rule_list_never_remove_and_preferred_folder() -> None:
+    rules = rules_from_list(
+        (
+            KeeperRule(RuleKind.PREFER_FOLDER, "D:/Photos"),
+            KeeperRule(RuleKind.NEVER_REMOVE, "D:/Archive"),
+        )
+    )
+    group = DuplicateGroup(
+        GroupKind.EXACT,
+        "k",
+        [
+            _member("D:/Downloads/a.jpg", Status.OK, mtime_ns=1),
+            _member("D:/Photos/a.jpg", Status.OK, mtime_ns=2),
+            _member("D:/Archive/a.jpg", Status.OK, mtime_ns=3),
+        ],
+    )
+    assign_roles(group, rules)
+    assert group.keeper is not None
+    assert group.keeper.entry.path == "D:/Photos/a.jpg"
+    archived = next(m for m in group.members if "Archive" in m.entry.path)
+    assert archived.role is not Role.REMOVE
 
 
 def test_keeper_is_never_corrupt_when_an_ok_copy_exists() -> None:

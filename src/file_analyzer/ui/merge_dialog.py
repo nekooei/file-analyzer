@@ -80,6 +80,8 @@ class MergeDialog(QDialog):
         *,
         quarantine_root: str | None = None,
         fsops: FsOps | None = None,
+        protected_paths: tuple[str, ...] = (),
+        allow_appdata: bool = False,
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle("Merge duplicates")
@@ -89,6 +91,8 @@ class MergeDialog(QDialog):
         self.db_path = db_path
         self.quarantine_root = quarantine_root
         self.fsops = fsops
+        self.protected_paths = protected_paths
+        self.allow_appdata = allow_appdata
         self.executed = False
         self.last_log: Path | None = None
         self.adapted: AdaptedPlan | None = None
@@ -159,7 +163,12 @@ class MergeDialog(QDialog):
         return OthersDisposition.RECYCLE
 
     def _options(self) -> MergeOptions:
-        return MergeOptions(others=self.disposition(), quarantine_root=self.quarantine_root)
+        return MergeOptions(
+            others=self.disposition(),
+            quarantine_root=self.quarantine_root,
+            protected_paths=self.protected_paths,
+            allow_appdata=self.allow_appdata,
+        )
 
     def _fill_preview(self, preview: PlanPreview) -> None:
         self.table.setRowCount(len(preview.views))

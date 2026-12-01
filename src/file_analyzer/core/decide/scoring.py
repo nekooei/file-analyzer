@@ -6,15 +6,18 @@ import os
 
 from ..models import DuplicateGroup, GroupKind, GroupMember, GroupState, Role, Status
 from ..scanner.variants import is_copy_name
-from .rules import KeeperRules, folder_rank
+from .rules import KeeperRules, RuleKind, folder_rank
 
 
-def _location_score(m: GroupMember, rules: KeeperRules) -> tuple[int, int, int, int, int]:
+def _location_score(m: GroupMember, rules: KeeperRules) -> tuple[int, ...]:
     """Tie-breakers: preferred folder, original-looking names, shallow paths, older files.
 
     With no preferred folders the first key is 0 for every member, so the rest of
-    the ordering matches the historical location score.
+    the ordering matches the historical location score. An ordered rule list from
+    Settings replaces that order; an empty list does not.
     """
+    if rules.ordered:
+        return _ordered_location_score(m, rules)
     path = m.entry.path
     name = os.path.basename(path)
     depth = path.count(os.sep)
@@ -23,12 +26,43 @@ def _location_score(m: GroupMember, rules: KeeperRules) -> tuple[int, int, int, 
         pref = -1 if rank is None else len(rules.preferred_folders) - rank
     else:
         pref = 0
-    return (pref, 0 if is_copy_name(name) else 1, -depth, -len(path), -m.entry.mtime_ns)
+    depth_key = -depth if rules.prefer_shallower else 0
+    length_key = -len(path) if rules.prefer_shallower else 0
+    mtime_key = -m.entry.mtime_ns if rules.prefer_older else m.entry.mtime_ns
+    return (pref, 0 if is_copy_name(name) else 1, depth_key, length_key, mtime_key)
 
 
-def _variant_score(
-    m: GroupMember, rules: KeeperRules
-) -> tuple[int, int, tuple[int, int, int, int, int]]:
+def _ordered_location_score(m: GroupMember, rules: KeeperRules) -> tuple[int, ...]:
+    path = m.entry.path
+    keys: list[int] = []
+    saw_short = False
+    saw_mtime = False
+    for rule in rules.ordered:
+        if rule.kind is RuleKind.PREFER_FOLDER:
+            if not rule.pattern.strip():
+                continue
+            keys.append(0 if folder_rank(path, (rule.pattern,)) is None else 1)
+        elif rule.kind is RuleKind.PREFER_SHORTEST:
+            saw_short = True
+            keys.append(-len(path))
+            keys.append(-path.count(os.sep))
+        elif rule.kind is RuleKind.PREFER_OLDEST:
+            saw_mtime = True
+            keys.append(-m.entry.mtime_ns)
+        elif rule.kind is RuleKind.PREFER_NEWEST:
+            saw_mtime = True
+            keys.append(m.entry.mtime_ns)
+    name = os.path.basename(path)
+    keys.append(0 if is_copy_name(name) else 1)
+    if not saw_short:
+        keys.append(-path.count(os.sep))
+        keys.append(-len(path))
+    if not saw_mtime:
+        keys.append(-m.entry.mtime_ns if rules.prefer_older else m.entry.mtime_ns)
+    return tuple(keys)
+
+
+def _variant_score(m: GroupMember, rules: KeeperRules) -> tuple[int, int, tuple[int, ...]]:
     # Validation dominates; then completeness (a truncated copy is smaller).
     return (m.status.rank, m.entry.size, _location_score(m, rules))
 

@@ -34,11 +34,14 @@ from PySide6.QtWidgets import (
 from .. import __version__
 from ..core.engine import Progress, ScanOptions, Stage
 from ..core.models import DuplicateGroup, GroupKind, GroupState, Role, ScanResult, Status
+from ..core.report import corruption_csv, duplicates_csv, html_report
 from ..core.store.catalog import Catalog, default_data_dir
 from ..core.validate.base import Mode
 from .format import STATE_LABELS, STATUS_COLORS, STATUS_LABELS, human_size
 from .history_dialog import HistoryDialog
 from .merge_dialog import MergeDialog
+from .settings_dialog import SettingsDialog
+from .settings_store import load_settings
 from .workers import ScanWorker
 
 COLUMNS = ["File", "Size", "Status", "Action", "Details"]
@@ -55,11 +58,15 @@ class MainWindow(QMainWindow):
         self.result: ScanResult | None = None
         self._thread: QThread | None = None
         self._worker: ScanWorker | None = None
+        self._resume_root: str | None = None
 
         self.path_edit = QLineEdit()
         self.path_edit.setPlaceholderText("Choose a folder or drive to scan…")
         self.browse_btn = QPushButton("Browse…")
         self.scan_btn = QPushButton("Scan")
+        self.resume_btn = QPushButton("Resume")
+        self.resume_btn.setEnabled(False)
+        self.resume_btn.setToolTip("Continue a scan that was cancelled or interrupted.")
         self.deep_check = QCheckBox("Deep check")
         self.deep_check.setToolTip(
             "Fully decode media and verify FLAC checksums. Leave off for a quicker scan."
@@ -95,6 +102,7 @@ class MainWindow(QMainWindow):
         top.addWidget(self.browse_btn)
         top.addWidget(self.deep_check)
         top.addWidget(self.scan_btn)
+        top.addWidget(self.resume_btn)
         top.addWidget(self.cancel_btn)
         bottom = QHBoxLayout()
         bottom.addWidget(self.summary_label, 1)
@@ -111,6 +119,7 @@ class MainWindow(QMainWindow):
 
         self.browse_btn.clicked.connect(self.choose_folder)
         self.scan_btn.clicked.connect(self.start_scan)
+        self.resume_btn.clicked.connect(self.resume_scan)
         self.cancel_btn.clicked.connect(self.cancel_scan)
         self.merge_btn.clicked.connect(self.open_merge)
         self.path_edit.returnPressed.connect(self.start_scan)
@@ -118,8 +127,14 @@ class MainWindow(QMainWindow):
         self.tree.doubleClicked.connect(self._open_location)
         self.history_action = QAction("History…", self)
         self.history_action.triggered.connect(self.open_history)
+        self.settings_action = QAction("Settings…", self)
+        self.settings_action.triggered.connect(self.open_settings)
         self.menuBar().addAction(self.history_action)
+        self.menuBar().addAction(self.settings_action)
+        self._report_actions = self._build_report_menu()
+        self._sync_report_actions()
         self._recover_journal()
+        self._refresh_resume()
 
     # -- scanning --------------------------------------------------------------
 
@@ -143,11 +158,16 @@ class MainWindow(QMainWindow):
         self.result = None
         self.merge_btn.setEnabled(False)
         self.summary_label.setText("")
+        self._sync_report_actions()
         self._set_busy(True)
 
         self._thread = QThread(self)
+        prefs = load_settings()
         options = ScanOptions(
-            mode=Mode.DEEP if self.deep_check.isChecked() else Mode.QUICK
+            walk=prefs.walk(),
+            workers=prefs.workers(),
+            mode=Mode.DEEP if self.deep_check.isChecked() else Mode.QUICK,
+            rules=prefs.rules(),
         )
         self._worker = ScanWorker(root, self.data_dir / "catalog.db", options)
         self._worker.moveToThread(self._thread)
@@ -174,8 +194,10 @@ class MainWindow(QMainWindow):
     def _set_busy(self, busy: bool) -> None:
         self.scan_btn.setEnabled(not busy)
         self.browse_btn.setEnabled(not busy)
+        self.resume_btn.setEnabled(not busy and self._resume_root is not None)
         self.deep_check.setEnabled(not busy)
         self.path_edit.setEnabled(not busy)
+        self.settings_action.setEnabled(not busy)
         self.cancel_btn.setEnabled(busy)
         if busy:
             self.progress_bar.setRange(0, 0)
@@ -207,6 +229,7 @@ class MainWindow(QMainWindow):
             f"errors {len(result.errors):,}."
         )
         self.populate(result)
+        self._sync_report_actions()
 
     @Slot()
     def _on_cancelled(self) -> None:
@@ -230,6 +253,8 @@ class MainWindow(QMainWindow):
         self._worker = None
         self._thread = None
         self._set_busy(False)
+        self._refresh_resume()
+        self._sync_report_actions()
 
     # -- results ---------------------------------------------------------------
 
@@ -314,6 +339,102 @@ class MainWindow(QMainWindow):
             return
 
     @Slot()
+    def resume_scan(self) -> None:
+        if self._resume_root:
+            self.path_edit.setText(self._resume_root)
+        self.start_scan()
+
+    @Slot()
+    def open_settings(self) -> None:
+        dialog = SettingsDialog(self)
+        dialog.exec()
+
+    def _refresh_resume(self) -> None:
+        session = None
+        try:
+            with Catalog(self.data_dir / "catalog.db") as catalog:
+                session = catalog.resumable_session()
+        except OSError:
+            session = None
+        if session is None:
+            self._resume_root = None
+            self.resume_btn.setEnabled(False)
+            self.resume_btn.setToolTip("Continue a scan that was cancelled or interrupted.")
+            return
+        self._resume_root = session.root
+        self.resume_btn.setEnabled(not self.is_scanning())
+        self.resume_btn.setToolTip(
+            f"Resume the interrupted scan of {session.root}. Unchanged files are not hashed again."
+        )
+        if not self.path_edit.text().strip():
+            self.path_edit.setText(session.root)
+        if self.result is None and not self.is_scanning():
+            self.stage_label.setText(
+                f"A scan of {session.root} was interrupted. "
+                "Resume continues it and skips files that have not changed."
+            )
+
+    def _build_report_menu(self) -> tuple[QAction, QAction, QAction]:
+        menu = self.menuBar().addMenu("Reports")
+        duplicates = QAction("Export duplicate groups (CSV)…", self)
+        corruption = QAction("Export corruption list (CSV)…", self)
+        html = QAction("Export HTML report…", self)
+        duplicates.triggered.connect(lambda: self._export_report("duplicates"))
+        corruption.triggered.connect(lambda: self._export_report("corruption"))
+        html.triggered.connect(lambda: self._export_report("html"))
+        menu.addAction(duplicates)
+        menu.addAction(corruption)
+        menu.addAction(html)
+        self.export_duplicates_action = duplicates
+        self.export_corruption_action = corruption
+        self.export_html_action = html
+        return duplicates, corruption, html
+
+    def _sync_report_actions(self) -> None:
+        ready = self.result is not None
+        tip = "" if ready else "Scan a folder first."
+        for action in self._report_actions:
+            action.setEnabled(ready)
+            action.setToolTip(tip)
+            action.setStatusTip(tip)
+
+    def _export_report(self, kind: str) -> None:
+        if self.result is None:
+            return
+        if kind == "html":
+            title, name, filt, suffix = (
+                "Save HTML report",
+                "file-analyzer-report.html",
+                "HTML files (*.html)",
+                ".html",
+            )
+            text = html_report(self.result)
+        elif kind == "corruption":
+            title, name, filt, suffix = (
+                "Save corruption list",
+                "corruption.csv",
+                "CSV files (*.csv)",
+                ".csv",
+            )
+            text = corruption_csv(self.result)
+        else:
+            title, name, filt, suffix = (
+                "Save duplicate groups",
+                "duplicates.csv",
+                "CSV files (*.csv)",
+                ".csv",
+            )
+            text = duplicates_csv(self.result)
+        path, _selected = QFileDialog.getSaveFileName(self, title, name, filt)
+        if not path:
+            return
+        if not path.lower().endswith(suffix):
+            path += suffix
+        Path(path).write_text(text, encoding="utf-8")
+        if kind == "html":
+            QDesktopServices.openUrl(QUrl.fromLocalFile(path))
+
+    @Slot()
     def open_history(self) -> None:
         dialog = HistoryDialog(self.data_dir / "catalog.db", self.data_dir / "logs", self)
         dialog.exec()
@@ -324,12 +445,15 @@ class MainWindow(QMainWindow):
     def open_merge(self) -> None:
         if self.result is None or self.is_scanning():
             return
+        prefs = load_settings()
         dialog = MergeDialog(
             self.result.groups,
             self.data_dir / "logs",
             self.data_dir / "catalog.db",
             self,
             quarantine_root=self._quarantine_root(),
+            protected_paths=prefs.protected_folders,
+            allow_appdata=prefs.allow_appdata,
         )
         dialog.exec()
         if dialog.executed:

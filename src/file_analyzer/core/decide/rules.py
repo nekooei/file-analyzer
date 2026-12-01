@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import enum
 import fnmatch
+import json
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import PurePath
 
@@ -11,6 +14,22 @@ _COPY_RE = re.compile(
     r"(?:\(\s*\d+\s*\))|(?:^copy\s+of\s+)|(?:(?:^|[\s_\-])copy(?:$|[\s_\-.]))",
     re.IGNORECASE,
 )
+
+
+class RuleKind(enum.StrEnum):
+    PREFER_FOLDER = "prefer_folder"
+    NEVER_REMOVE = "never_remove"
+    PREFER_SHORTEST = "prefer_shortest"
+    PREFER_OLDEST = "prefer_oldest"
+    PREFER_NEWEST = "prefer_newest"
+
+
+@dataclass(frozen=True, slots=True)
+class KeeperRule:
+    """One user-ordered keeper preference. ``pattern`` is a folder prefix or glob."""
+
+    kind: RuleKind
+    pattern: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -30,6 +49,8 @@ class KeeperRules:
     margin: int = 25
     prefer_older: bool = True
     prefer_shallower: bool = True
+    # Explicit order from Settings. Empty keeps the historical tie-break.
+    ordered: tuple[KeeperRule, ...] = ()
 
 
 def normalize_path(path: str) -> str:
@@ -64,6 +85,71 @@ def depth_points(path: str) -> int:
     """Shallower paths score a little higher."""
     parts = [part for part in normalize_path(path).split("/") if part and part != "."]
     return max(0, 16 - len(parts))
+
+
+def rules_from_list(items: Sequence[KeeperRule]) -> KeeperRules:
+    """Map an ordered settings list onto ``KeeperRules``.
+
+    An empty list is ``KeeperRules()``, so keeper choice stays unchanged.
+    Folder-only lists use ``preferred_folders`` and the historical tie-break.
+    Shortest-path or mtime rules keep the user's order.
+    """
+    folders = tuple(
+        item.pattern.strip()
+        for item in items
+        if item.kind is RuleKind.PREFER_FOLDER and item.pattern.strip()
+    )
+    never = tuple(
+        item.pattern.strip()
+        for item in items
+        if item.kind is RuleKind.NEVER_REMOVE and item.pattern.strip()
+    )
+    ranking = tuple(
+        item
+        for item in items
+        if item.kind
+        in (
+            RuleKind.PREFER_FOLDER,
+            RuleKind.PREFER_SHORTEST,
+            RuleKind.PREFER_OLDEST,
+            RuleKind.PREFER_NEWEST,
+        )
+        and (item.kind is not RuleKind.PREFER_FOLDER or item.pattern.strip())
+    )
+    if not any(item.kind is not RuleKind.PREFER_FOLDER for item in ranking):
+        return KeeperRules(preferred_folders=folders, never_remove_from=never)
+    return KeeperRules(
+        preferred_folders=folders,
+        never_remove_from=never,
+        ordered=ranking,
+        prefer_older=not any(item.kind is RuleKind.PREFER_NEWEST for item in ranking),
+        prefer_shallower=any(item.kind is RuleKind.PREFER_SHORTEST for item in ranking),
+    )
+
+
+def rules_to_json(rules: Sequence[KeeperRule]) -> str:
+    payload = [{"kind": rule.kind.value, "pattern": rule.pattern} for rule in rules]
+    return json.dumps(payload, separators=(",", ":"))
+
+
+def rules_from_json(text: str) -> tuple[KeeperRule, ...]:
+    try:
+        data = json.loads(text) if text else []
+    except json.JSONDecodeError:
+        return ()
+    if not isinstance(data, list):
+        return ()
+    known = {kind.value: kind for kind in RuleKind}
+    out: list[KeeperRule] = []
+    for item in data:
+        if not isinstance(item, dict):
+            continue
+        kind = known.get(str(item.get("kind", "")))
+        if kind is None:
+            continue
+        pattern = item.get("pattern", "")
+        out.append(KeeperRule(kind, pattern if isinstance(pattern, str) else ""))
+    return tuple(out)
 
 
 def _matches(norm_path: str, pattern: str) -> bool:

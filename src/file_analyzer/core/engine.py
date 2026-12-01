@@ -10,7 +10,7 @@ from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from typing import TypeVar
 
-from .cancel import CancelToken
+from .cancel import CancelledError, CancelToken
 from .decide.rules import KeeperRules
 from .decide.scoring import assign_roles
 from .models import (
@@ -19,6 +19,7 @@ from .models import (
     GroupKind,
     GroupMember,
     ScanResult,
+    ScanStats,
     Status,
     ValidationResult,
 )
@@ -32,6 +33,16 @@ from .validate.registry import validator_version
 
 T = TypeVar("T")
 R = TypeVar("R")
+
+
+def worker_count(requested: int, *, background: bool, cpu: int | None = None) -> int:
+    """How many hash workers to use. ``requested`` of 0 keeps the default."""
+    if background:
+        return 1
+    if requested > 0:
+        return requested
+    count = cpu if cpu is not None else (os.cpu_count() or 2)
+    return min(8, count)
 
 
 class Stage:
@@ -88,6 +99,8 @@ class ScanEngine:
     def __init__(self, catalog: Catalog | None = None, options: ScanOptions | None = None):
         self.catalog = catalog
         self.options = options or ScanOptions()
+        self._stage = Stage.ENUMERATE
+        self._hash_buffer: list[FileEntry] = []
 
     def scan(
         self,
@@ -99,8 +112,32 @@ class ScanEngine:
         emit = _Throttle(progress, self.options.progress_interval)
         result = ScanResult(root=os.path.abspath(root))
         stats = result.stats
+        session_id = (
+            self.catalog.begin_session(result.root, Stage.ENUMERATE) if self.catalog else None
+        )
+        self._stage = Stage.ENUMERATE
+        self._hash_buffer = []
+        try:
+            self._scan_stages(root, cancel, emit, result, stats, session_id)
+        except CancelledError:
+            self._flush_hashes()
+            if self.catalog is not None and session_id is not None:
+                self.catalog.finish_session(session_id, "cancelled", self._stage)
+            raise
+        else:
+            if self.catalog is not None and session_id is not None:
+                self.catalog.finish_session(session_id, "completed", Stage.DONE)
+        return result
 
-        # 1. Enumerate.
+    def _scan_stages(
+        self,
+        root: str,
+        cancel: CancelToken,
+        emit: _Throttle,
+        result: ScanResult,
+        stats: ScanStats,
+        session_id: int | None,
+    ) -> None:
         files: list[FileEntry] = []
 
         def on_dir(path: str) -> None:
@@ -116,6 +153,7 @@ class ScanEngine:
             stats.files_seen += 1
             stats.bytes_seen += entry.size
         emit(Progress(Stage.ENUMERATE, stats.files_seen, stats.files_seen), force=True)
+        self._touch(session_id, Stage.PARTIAL, stats)
 
         # 2. Size groups. Empty files are all "identical" but carry no data;
         # they are reported separately and never hashed.
@@ -128,22 +166,28 @@ class ScanEngine:
         candidates = [f for group in by_size.values() if len(group) > 1 for f in group]
         candidates = self._drop_hardlinks(candidates, result)
 
-        cache = self.catalog.lookup(f.path for f in files) if self.catalog else {}
+        cache = self.catalog.resolve(files) if self.catalog else {}
         self._apply_cache(candidates, cache, result)
 
         # 3. Partial hash.
         todo = [f for f in candidates if f.partial_hash is None]
-        for f, value in self._parallel(
+
+        def on_partial(entry: FileEntry, value: str) -> None:
+            entry.partial_hash = value
+            stats.hashed_partial += 1
+            self._note_hash(entry)
+
+        for _entry, _value in self._parallel(
             todo,
             lambda f: hashing.partial_hash(f.path, f.size),
             Stage.PARTIAL,
             cancel,
             emit,
             result,
+            on_result=on_partial,
         ):
-            f.partial_hash = value
-            stats.hashed_partial += 1
-        self._save_hashes(todo)
+            pass
+        self._flush_hashes()
         by_partial: dict[tuple[int, str], list[FileEntry]] = defaultdict(list)
         for f in candidates:
             if f.partial_hash is not None:
@@ -151,13 +195,25 @@ class ScanEngine:
         survivors = [f for g in by_partial.values() if len(g) > 1 for f in g]
 
         # 4. Full hash.
+        self._touch(session_id, Stage.FULL, stats)
         todo = [f for f in survivors if f.full_hash is None]
-        for f, value in self._parallel(
-            todo, lambda f: hashing.full_hash(f.path, cancel), Stage.FULL, cancel, emit, result
-        ):
-            f.full_hash = value
+
+        def on_full(entry: FileEntry, value: str) -> None:
+            entry.full_hash = value
             stats.hashed_full += 1
-        self._save_hashes(todo)
+            self._note_hash(entry)
+
+        for _entry, _value in self._parallel(
+            todo,
+            lambda f: hashing.full_hash(f.path, cancel),
+            Stage.FULL,
+            cancel,
+            emit,
+            result,
+            on_result=on_full,
+        ):
+            pass
+        self._flush_hashes()
         by_full: dict[str, list[FileEntry]] = defaultdict(list)
         for f in survivors:
             if f.full_hash is not None:
@@ -170,6 +226,7 @@ class ScanEngine:
         units.extend([f] for f in files if f.size > 0 and f.path not in in_exact)
 
         # 5. Variants (damaged copies that are no longer byte-identical).
+        self._touch(session_id, Stage.VARIANTS, stats)
         components: list[tuple[list[int], dict[tuple[int, int], variants.PairEvidence]]] = []
         if self.options.detect_variants:
             components = self._find_variants(units, cancel, emit, result)
@@ -192,6 +249,7 @@ class ScanEngine:
             groups.append(group)
 
         # 6. Validate one representative per distinct content.
+        self._touch(session_id, Stage.VALIDATE, stats)
         if self.options.validate:
             self._validate(groups, units, components, cache, cancel, emit, result)
 
@@ -199,8 +257,8 @@ class ScanEngine:
             assign_roles(g, self.options.rules)
         groups.sort(key=lambda g: (g.reclaimable, g.total_size), reverse=True)
         result.groups = groups
+        self._touch(session_id, Stage.DONE, stats)
         emit(Progress(Stage.DONE, 1, 1), force=True)
-        return result
 
     # -- helpers ---------------------------------------------------------------
 
@@ -233,10 +291,34 @@ class ScanEngine:
                 if c.partial_hash or c.full_hash:
                     result.stats.cache_hits += 1
 
+    def _note_hash(self, entry: FileEntry) -> None:
+        self._hash_buffer.append(entry)
+        if len(self._hash_buffer) >= 32:
+            self._flush_hashes()
+
+    def _flush_hashes(self) -> None:
+        if self._hash_buffer:
+            self._save_hashes(self._hash_buffer)
+            self._hash_buffer = []
+
+    def _touch(self, session_id: int | None, stage: str, stats: ScanStats) -> None:
+        self._stage = stage
+        if self.catalog is not None and session_id is not None:
+            self.catalog.touch_session(session_id, stage, stats.files_seen, stats.hashed_full)
+
     def _save_hashes(self, files: list[FileEntry]) -> None:
         if self.catalog is not None and files:
-            self.catalog.store_hashes(
-                (f.path, f.size, f.mtime_ns, f.partial_hash, f.full_hash) for f in files
+            self.catalog.store_identity(
+                (
+                    f.path,
+                    f.size,
+                    f.mtime_ns,
+                    f.partial_hash,
+                    f.full_hash,
+                    f.volume_id,
+                    f.file_ref,
+                )
+                for f in files
             )
 
     def _parallel(
@@ -248,6 +330,7 @@ class ScanEngine:
         emit: _Throttle,
         result: ScanResult,
         key: Callable[[T], str] = lambda f: getattr(f, "path", str(f)),
+        on_result: Callable[[T, R], None] | None = None,
     ) -> Iterable[tuple[T, R]]:
         total = len(items)
         out: list[tuple[T, R]] = []
@@ -258,13 +341,17 @@ class ScanEngine:
         try:
             futures: dict[Future[R], T] = {ex.submit(fn, it): it for it in items}
             for done, fut in enumerate(as_completed(futures), 1):
-                cancel.raise_if_cancelled()
                 item = futures[fut]
                 try:
-                    out.append((item, fut.result()))
+                    value = fut.result()
                 except OSError as exc:
                     result.errors.append((key(item), str(exc)))
+                else:
+                    if on_result is not None:
+                        on_result(item, value)
+                    out.append((item, value))
                 emit(Progress(stage, done, total, key(item)))
+                cancel.raise_if_cancelled()
         finally:
             # On cancel/error, drop queued work; running tasks see the token and stop.
             ex.shutdown(wait=True, cancel_futures=True)

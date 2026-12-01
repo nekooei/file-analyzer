@@ -109,10 +109,12 @@ def _self_test(output: Path | None = None) -> int:
     import file_analyzer.core.engine as engine
     import file_analyzer.core.models as models
     import file_analyzer.core.platform.fsops as fsops
+    import file_analyzer.core.platform.win.fileid as win_fileid
     import file_analyzer.core.platform.win.links as win_links
     import file_analyzer.core.platform.win.paths as win_paths
     import file_analyzer.core.platform.win.recycle as win_recycle
     import file_analyzer.core.platform.win.restart_manager as win_restart
+    import file_analyzer.core.report as report
     import file_analyzer.core.scanner.hashing as hashing
     import file_analyzer.core.scanner.variants as variants
     import file_analyzer.core.scanner.walk as walk
@@ -133,6 +135,9 @@ def _self_test(output: Path | None = None) -> int:
     import file_analyzer.ui.history_dialog as history_dialog
     import file_analyzer.ui.main_window as main_window
     import file_analyzer.ui.merge_dialog as merge_dialog
+    import file_analyzer.ui.settings_dialog as settings_dialog
+    import file_analyzer.ui.settings_store as settings_store
+    import file_analyzer.ui.theme as theme
     import file_analyzer.ui.workers as workers
     from file_analyzer.core.actions.journal import ACTIONS_SCHEMA_SQL
     from file_analyzer.core.store.catalog import Catalog
@@ -161,10 +166,12 @@ def _self_test(output: Path | None = None) -> int:
         "file_analyzer.core.engine": engine,
         "file_analyzer.core.models": models,
         "file_analyzer.core.platform.fsops": fsops,
+        "file_analyzer.core.platform.win.fileid": win_fileid,
         "file_analyzer.core.platform.win.links": win_links,
         "file_analyzer.core.platform.win.paths": win_paths,
         "file_analyzer.core.platform.win.recycle": win_recycle,
         "file_analyzer.core.platform.win.restart_manager": win_restart,
+        "file_analyzer.core.report": report,
         "file_analyzer.core.scanner.hashing": hashing,
         "file_analyzer.core.scanner.variants": variants,
         "file_analyzer.core.scanner.walk": walk,
@@ -185,6 +192,9 @@ def _self_test(output: Path | None = None) -> int:
         "file_analyzer.ui.history_dialog": history_dialog,
         "file_analyzer.ui.main_window": main_window,
         "file_analyzer.ui.merge_dialog": merge_dialog,
+        "file_analyzer.ui.settings_dialog": settings_dialog,
+        "file_analyzer.ui.settings_store": settings_store,
+        "file_analyzer.ui.theme": theme,
         "file_analyzer.ui.workers": workers,
     }
     missing = [
@@ -204,6 +214,8 @@ def _self_test(output: Path | None = None) -> int:
         }
     if "action_plan" not in names or "action_op" not in names:
         raise RuntimeError("action journal tables missing")
+    if "scan_session" not in names:
+        raise RuntimeError("scan session table missing")
     if "action_op" not in ACTIONS_SCHEMA_SQL:
         raise RuntimeError("action journal schema missing")
     _check_process_pool()
@@ -257,6 +269,9 @@ def main(argv: list[str] | None = None) -> int:
     app = QApplication(sys.argv[:1])
     app.setApplicationName("File Analyzer")
     app.setOrganizationName("FileAnalyzer")
+    from file_analyzer.ui.theme import apply_saved_theme
+
+    apply_saved_theme(app)
     window = MainWindow()
     window.show()
     return app.exec()

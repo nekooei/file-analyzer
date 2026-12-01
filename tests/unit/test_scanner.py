@@ -8,7 +8,12 @@ import pytest
 from conftest import write
 from file_analyzer.core.cancel import CancelledError, CancelToken
 from file_analyzer.core.scanner import hashing, variants
-from file_analyzer.core.scanner.walk import WalkOptions, walk
+from file_analyzer.core.scanner.walk import (
+    DEFAULT_EXCLUDES,
+    WalkOptions,
+    walk,
+    walk_options_from_patterns,
+)
 
 
 def test_walk_lists_files_recursively_and_skips_excluded(tmp_path: Path) -> None:
@@ -23,6 +28,18 @@ def test_walk_lists_files_recursively_and_skips_excluded(tmp_path: Path) -> None
     assert set(files) == {"a.txt", os.path.join("d1", "d2", "d3", "b.txt")}
     assert files["a.txt"].size == 1
     assert files["a.txt"].mtime_ns > 0
+
+
+def test_settings_patterns_skip_defaults_globs_and_prefixes(tmp_path: Path) -> None:
+    write(tmp_path / "keep.txt", b"1")
+    write(tmp_path / "$RECYCLE.BIN" / "junk.txt", b"x")
+    write(tmp_path / "nested" / "skip.tmp", b"x")
+    write(tmp_path / "Archive" / "old.txt", b"x")
+    options = walk_options_from_patterns(
+        (*DEFAULT_EXCLUDES, "*.tmp", str(tmp_path / "Archive"))
+    )
+    names = {os.path.basename(entry.path) for entry in walk(str(tmp_path), options)}
+    assert names == {"keep.txt"}
 
 
 def test_walk_handles_deep_trees(tmp_path: Path) -> None:

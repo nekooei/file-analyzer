@@ -3,7 +3,8 @@ from __future__ import annotations
 import fnmatch
 import os
 import stat
-from collections.abc import Callable, Iterator
+import sys
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 
 from ..cancel import CancelToken
@@ -35,7 +36,25 @@ class WalkOptions:
     def excluded(self, name: str, path: str) -> bool:
         if name.lower() in self._lower_names:
             return True
-        return any(fnmatch.fnmatch(path, g) or fnmatch.fnmatch(name, g) for g in self.exclude_globs)
+        folded_name = name.lower()
+        folded_path = path.replace("\\", "/").lower()
+        for pattern in self.exclude_globs:
+            folded = pattern.replace("\\", "/").lower().rstrip("/")
+            if not folded:
+                continue
+            if any(char in folded for char in "*?["):
+                if fnmatch.fnmatch(folded_name, folded) or fnmatch.fnmatch(folded_path, folded):
+                    return True
+                if fnmatch.fnmatch(folded_path, folded + "/*"):
+                    return True
+                continue
+            if (
+                folded_name == folded
+                or folded_path == folded
+                or folded_path.startswith(folded + "/")
+            ):
+                return True
+        return False
 
 
 def _is_reparse(entry: os.DirEntry[str]) -> bool:
@@ -103,10 +122,48 @@ def walk(
                     continue
                 if st.st_size < options.min_size:
                     continue
-                yield FileEntry(entry.path, st.st_size, st.st_mtime_ns)
+                volume_id, file_ref = _cache_identity(entry.path, st)
+                yield FileEntry(
+                    entry.path,
+                    st.st_size,
+                    st.st_mtime_ns,
+                    volume_id=volume_id,
+                    file_ref=file_ref,
+                )
         # Reverse so traversal order matches a sorted listing (nicer for HDDs and logs).
         subdirs.sort(reverse=True)
         stack.extend(subdirs)
+
+
+def walk_options_from_patterns(patterns: Sequence[str]) -> WalkOptions:
+    """Build walker options from the settings list.
+
+    Plain names match the way ``DEFAULT_EXCLUDES`` does. Patterns with a slash
+    or a glob character match the full path.
+    """
+    names: list[str] = []
+    globs: list[str] = []
+    for pattern in patterns:
+        text = pattern.strip()
+        if not text:
+            continue
+        if any(char in text for char in "*?[") or "/" in text or "\\" in text:
+            globs.append(text)
+        else:
+            names.append(text)
+    return WalkOptions(exclude_names=tuple(names), exclude_globs=tuple(globs))
+
+
+def _cache_identity(path: str, stat_result: os.stat_result) -> tuple[int, int]:
+    """NTFS ``(volume_id, file_ref)``, or ``(0, 0)`` when the platform has no file id."""
+    if sys.platform != "win32":
+        return 0, 0
+    from ..platform.win.fileid import file_identity
+
+    volume_id, file_ref = file_identity(path, stat_result)
+    if volume_id == 0 or file_ref == 0:
+        return 0, 0
+    return volume_id, file_ref
 
 
 def _is_hidden(name: str, st: os.stat_result) -> bool:

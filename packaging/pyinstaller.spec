@@ -20,6 +20,7 @@ binaries += collect_dynamic_libs("pikepdf")
 # the Windows-only call sites.
 windows_hidden = [
     "file_analyzer.core.platform.win",
+    "file_analyzer.core.platform.win.fileid",
     "file_analyzer.core.platform.win.links",
     "file_analyzer.core.platform.win.paths",
     "file_analyzer.core.platform.win.recycle",

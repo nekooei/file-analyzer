@@ -12,6 +12,17 @@ from dataclasses import dataclass
 _ROOT_EXACT = frozenset({"windows", "programdata"})
 _SEGMENT_BLOCK = frozenset({"$recycle.bin", "system volume information"})
 
+# Shown read-only in Settings. The engine already refuses these; they are not
+# extra prefixes.
+BUILTIN_PROTECTED: tuple[str, ...] = (
+    "Windows",
+    "Program Files and Program Files (x86)",
+    "ProgramData",
+    "AppData (unless Settings allows it)",
+    "$RECYCLE.BIN",
+    "System Volume Information",
+)
+
 
 @dataclass(frozen=True, slots=True)
 class PathParts:

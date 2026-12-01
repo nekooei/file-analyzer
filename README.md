@@ -5,8 +5,9 @@ duplicate files, flags copies that are corrupted, and merges each group into a
 single healthy file. Removed copies go to the Recycle Bin, and every merge is
 previewed (dry run) and logged.
 
-This is milestone 1: the scan engine, corruption checks, a minimal main
-window, and merging to the Recycle Bin. The full design is in the project plan.
+This is the v1.0 app: scanning, corruption checks, safe merge and undo,
+settings, reports, and a theme that can follow Windows. How to use it is in
+[docs/user-guide.md](docs/user-guide.md).
 
 ## Run it
 
@@ -32,6 +33,9 @@ python -m file_analyzer          # open the GUI (or just: file-analyzer)
    copies: Recycle Bin (the default), a quarantine folder, or a hardlink when every copy is
    on the same NTFS volume. Nothing changes until you confirm. **History…** lists past merges,
    opens each plan's log, and can undo a merge.
+4. **Settings…** stores exclusions, extra protected folders, keeper rules, a thread
+   limit, and the theme. **Reports** exports the current scan to CSV or HTML after a
+   scan finishes. If a scan is cancelled, **Resume** is offered on the next launch.
 
 Headless scan (prints groups; does not change anything):
 
@@ -71,8 +75,11 @@ Scanning pipeline (`src/file_analyzer/core/engine.py`):
    differ and it is unclear which is right, the group is marked *No healthy copy* or
    *Needs review* and is never merged automatically.
 
-Hashes and validation results are cached in SQLite keyed on path, size, and modification time, so
-a rescan of an unchanged drive mostly costs the directory walk.
+Hashes and validation results are cached in SQLite. An unchanged file is recognized by
+its path, size, and modification time. On Windows a moved or renamed file is also recognized
+by its NTFS file id (volume and file index) when that id is available. A cancelled or crashed
+scan leaves a checkpoint in the catalog; **Resume** does not rehash files whose cache key is
+unchanged.
 
 Merging builds an action plan, pre-flights it, and runs it one operation at a time through a
 journal in `catalog.db`. A crash mid-merge is resolved on the next launch. Removed copies go to
@@ -111,10 +118,12 @@ A windowed build has no console, so it also writes that line beside the executab
 `self-test-result.txt` and returns a non-zero exit code on failure.
 
 The tag workflow (`.github/workflows/release.yml`, tags `v*`) builds that folder, an
-Inno Setup per-user installer (`packaging/installer.iss`: Start menu entry, uninstaller,
-catalog left in place unless the uninstall task is selected), a portable zip, and
-SHA-256 checksums. Signing runs only when the `SIGNING_CERT` secret is set.
-Third-party license notes live in `packaging/third_party/`.
+Inno Setup per-user installer (`packaging/installer.iss`: `PrivilegesRequired=lowest`,
+`DefaultDirName={localappdata}`, Start menu entry, uninstaller, catalog left in place
+unless the uninstall task is selected), a portable zip, and SHA-256 checksums.
+Signing runs only when the `SIGNING_CERT` secret is non-empty (`SIGNING_CERT` is a
+base64 Authenticode PFX; `SIGNING_CERT_PASSWORD` is its password). Leave both unset
+to publish an unsigned build. Third-party license notes live in `packaging/third_party/`.
 
 Layout:
 
@@ -123,7 +132,8 @@ src/file_analyzer/
   core/            # no Qt imports; unit-tested
     scanner/       # walk.py, hashing.py, variants.py
     validate/      # images, pdf, office, zip, archives, media, text, compare, pool
-    decide/        # scoring.py (keeper choice)
+    decide/        # scoring.py (keeper choice), rules.py
+    report.py      # CSV and HTML export
     actions/       # plan, preflight, journaled execute, undo, logs
     platform/      # Recycle Bin, hardlinks, Restart Manager
     store/         # catalog.py (SQLite cache)
