@@ -12,6 +12,7 @@ import ctypes
 import os
 import sys
 from ctypes import wintypes
+from typing import cast
 
 _FILE_ATTRIBUTE_REPARSE_POINT = 0x400
 _FILE_SHARE_ALL = 0x00000001 | 0x00000002 | 0x00000004
@@ -97,19 +98,27 @@ def file_identity(path: str, stat_result: os.stat_result | None = None) -> tuple
     volume_id = int(stat_result.st_dev)
     file_ref = int(stat_result.st_ino)
     if sys.platform == "win32" and file_ref == 0:
-        resolved = _win_file_id(path)
+        try:
+            resolved = _win_file_id(path)
+        except OSError:
+            resolved = None
         if resolved is not None:
             return resolved
     return volume_id, file_ref
 
 
 def _load_kernel32() -> ctypes.CDLL:
-    # WinDLL exists only in the Windows ctypes build; the Linux stub omits it.
-    loader = getattr(ctypes, "WinDLL")  # noqa: B009
-    loaded = loader("kernel32", use_last_error=True)
-    if not isinstance(loaded, ctypes.CDLL):
+    """Load kernel32.
+
+    PyInstaller replaces ``ctypes.CDLL`` with a subclass and leaves ``WinDLL``
+    inheriting the original ``CDLL``. An ``isinstance`` check against the
+    replaced ``CDLL`` is therefore false for a successfully loaded library,
+    so the returned object is used as-is.
+    """
+    loader = getattr(ctypes, "WinDLL", None)
+    if loader is None:
         raise OSError("kernel32 is not available")
-    return loaded
+    return cast(ctypes.CDLL, loader("kernel32", use_last_error=True))
 
 
 def _win_file_id(path: str) -> tuple[int, int] | None:

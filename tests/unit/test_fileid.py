@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import ctypes
 import os
 from pathlib import Path
 
 import pytest
 
+from file_analyzer.core.platform.win import fileid
 from file_analyzer.core.platform.win.fileid import (
     extended_path,
     file_identity,
@@ -33,6 +35,26 @@ def test_file_ref_packing() -> None:
     assert file_ref_from_index(0, 5) == 5
     assert file_ref_from_index(1, 2) == (1 << 32) | 2
     assert file_ref_from_index(0xFFFFFFFF, 0xFFFFFFFF) == (1 << 64) - 1
+
+
+def test_kernel32_load_accepts_pyinstaller_windll(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A frozen build's WinDLL instance is not an instance of the replaced CDLL."""
+
+    class Original:
+        pass
+
+    class WinDLL(Original):
+        def __init__(self, name: str, use_last_error: bool = False) -> None:
+            self.name = name
+
+    class ReplacedCDLL(Original):
+        pass
+
+    monkeypatch.setattr(ctypes, "WinDLL", WinDLL, raising=False)
+    monkeypatch.setattr(ctypes, "CDLL", ReplacedCDLL)
+    loaded = fileid._load_kernel32()
+    assert loaded.name == "kernel32"
+    assert not isinstance(loaded, ctypes.CDLL)
 
 
 def test_hardlink_identity(tmp_path: Path) -> None:
