@@ -51,6 +51,8 @@ class UserSettings:
     max_workers: int = 0
     background: bool = False
     theme: str = "system"
+    ai_gateway_url: str = ""
+    ai_model: str = ""
 
     def walk(self) -> WalkOptions:
         return walk_options_from_patterns(self.exclusions)
@@ -75,6 +77,8 @@ def load_settings(store: QSettings | None = None) -> UserSettings:
         max_workers=_int(settings, "max_workers"),
         background=_bool(settings, "background"),
         theme=theme,
+        ai_gateway_url=_text(settings, "ai_gateway_url", "").strip(),
+        ai_model=_text(settings, "ai_model", "").strip(),
     )
 
 
@@ -87,6 +91,8 @@ def save_settings(prefs: UserSettings, store: QSettings | None = None) -> None:
     settings.setValue("max_workers", prefs.max_workers)
     settings.setValue("background", prefs.background)
     settings.setValue("theme", prefs.theme if prefs.theme in _THEMES else "system")
+    settings.setValue("ai_gateway_url", prefs.ai_gateway_url.strip())
+    settings.setValue("ai_model", prefs.ai_model.strip())
     settings.sync()
 
 

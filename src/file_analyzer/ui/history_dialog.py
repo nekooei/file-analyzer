@@ -41,7 +41,7 @@ class HistoryDialog(QDialog):
         fsops: FsOps | None = None,
     ) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Merge history")
+        self.setWindowTitle("History")
         self.resize(900, 480)
         self.db_path = db_path
         self.log_dir = log_dir
@@ -51,7 +51,7 @@ class HistoryDialog(QDialog):
         self._thread: QThread | None = None
         self._worker: UndoWorker | None = None
 
-        self.info = QLabel("Past merges. Undo puts files back and checks their contents.")
+        self.info = QLabel("Past plans. Undo puts files back and checks their contents.")
         self.info.setWordWrap(True)
         self.table = QTableWidget(0, len(COLUMNS))
         self.table.setHorizontalHeaderLabels(COLUMNS)
@@ -116,8 +116,8 @@ class HistoryDialog(QDialog):
             return
         answer = QMessageBox.question(
             self,
-            "Undo merge?",
-            "Put the files from this merge back, and check that their contents still match? "
+            "Undo this plan?",
+            "Put the files from this plan back, and check that their contents still match? "
             "Files sent to the Recycle Bin can only come back if the bin still has them.",
         )
         if answer == QMessageBox.StandardButton.Yes:

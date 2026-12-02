@@ -12,6 +12,7 @@ pytest.importorskip("PySide6.QtWidgets")
 
 from file_analyzer.core.decide.rules import RuleKind  # noqa: E402
 from file_analyzer.core.models import GroupState, Role  # noqa: E402
+from file_analyzer.core.platform.credentials import MemoryCredentialStore  # noqa: E402
 from file_analyzer.core.store.catalog import Catalog  # noqa: E402
 from file_analyzer.ui.history_dialog import HistoryDialog  # noqa: E402
 from file_analyzer.ui.main_window import MainWindow  # noqa: E402
@@ -189,7 +190,7 @@ def test_resume_is_offered_for_an_interrupted_scan(qtbot, tmp_path: Path) -> Non
 
 def test_settings_round_trip(qtbot, tmp_path: Path) -> None:
     store = QSettings(str(tmp_path / "app.ini"), QSettings.Format.IniFormat)
-    dialog = SettingsDialog(store=store)
+    dialog = SettingsDialog(store=store, credentials=MemoryCredentialStore())
     qtbot.addWidget(dialog)
     labels = [widget.text() for widget in dialog.findChildren(QLabel)]
     assert any("Windows" in text and "$RECYCLE.BIN" in text for text in labels)

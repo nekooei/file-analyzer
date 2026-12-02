@@ -23,6 +23,7 @@ windows_hidden = [
     "file_analyzer.core.platform.win.fileid",
     "file_analyzer.core.platform.win.links",
     "file_analyzer.core.platform.win.paths",
+    "file_analyzer.core.platform.win.credentials",
     "file_analyzer.core.platform.win.recycle",
     "file_analyzer.core.platform.win.restart_manager",
 ]

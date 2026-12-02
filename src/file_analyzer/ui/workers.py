@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 from PySide6.QtCore import QObject, Signal, Slot
 
@@ -14,6 +16,11 @@ from ..core.actions.preflight import ExecutionRefused
 from ..core.actions.undo import undo_plan
 from ..core.cancel import CancelledError, CancelToken
 from ..core.engine import Progress, ScanEngine, ScanOptions
+from ..core.organize.errors import redact
+from ..core.organize.gateway import GatewayConfig, test_gateway
+from ..core.organize.plan import build_organize_plan
+from ..core.organize.propose import propose
+from ..core.organize.rules import FileMove
 from ..core.platform.fsops import FsOps
 from ..core.store.catalog import Catalog
 
@@ -147,6 +154,123 @@ class UndoWorker(QObject):
             self.finished.emit(result)
         finally:
             catalog.close()
+
+    def _on_progress(self, progress: ActionProgress) -> None:
+        self.progress.emit(progress.completed, progress.total, progress.src or "")
+
+
+class ConnectionTestWorker(QObject):
+    succeeded = Signal()
+    failed = Signal(str)
+
+    def __init__(self, url: str, api_key: str, model: str) -> None:
+        super().__init__()
+        self._url = url
+        self._api_key = api_key
+        self._model = model
+
+    @Slot()
+    def run(self) -> None:
+        secret = self._api_key
+        self._api_key = ""
+        try:
+            test_gateway(GatewayConfig(self._url, secret, self._model))
+        except Exception as exc:
+            self.failed.emit(redact(str(exc), secret))
+        else:
+            self.succeeded.emit()
+
+
+class OrganizeProposeWorker(QObject):
+    finished = Signal(object)
+    failed = Signal(str)
+
+    def __init__(
+        self,
+        root: str,
+        url: str,
+        api_key: str,
+        model: str,
+        allow_appdata: bool,
+        protected: tuple[str, ...],
+        urlopen: Callable[..., Any] | None,
+    ) -> None:
+        super().__init__()
+        self._root = root
+        self._url = url
+        self._api_key = api_key
+        self._model = model
+        self._allow_appdata = allow_appdata
+        self._protected = protected
+        self._urlopen = urlopen
+
+    @Slot()
+    def run(self) -> None:
+        secret = self._api_key
+        self._api_key = ""
+        try:
+            preview = propose(
+                self._root,
+                GatewayConfig(self._url, secret, self._model),
+                allow_appdata=self._allow_appdata,
+                protected_paths=self._protected,
+                urlopen=self._urlopen,
+            )
+        except Exception as exc:
+            self.failed.emit(redact(f"{type(exc).__name__}: {exc}", secret))
+        else:
+            self.finished.emit(preview)
+
+
+class OrganizeApplyWorker(QObject):
+    progress = Signal(int, int, str)
+    finished = Signal(object)
+    failed = Signal(str)
+
+    def __init__(
+        self,
+        moves: tuple[FileMove, ...],
+        db_path: Path,
+        log_dir: Path,
+        allow_appdata: bool,
+        protected: tuple[str, ...],
+        warnings: tuple[str, ...],
+    ) -> None:
+        super().__init__()
+        self.moves = moves
+        self.db_path = db_path
+        self.log_dir = log_dir
+        self.allow_appdata = allow_appdata
+        self.protected = protected
+        self.warnings = warnings
+
+    @Slot()
+    def run(self) -> None:
+        try:
+            plan = build_organize_plan(
+                self.moves,
+                allow_appdata=self.allow_appdata,
+                protected_paths=self.protected,
+                warnings=self.warnings,
+            )
+            catalog = Catalog(self.db_path)
+            try:
+                result = execute(
+                    catalog.connection,
+                    plan,
+                    logs_dir=str(self.log_dir),
+                    progress=self._on_progress,
+                    progress_interval=0.05,
+                )
+            finally:
+                catalog.close()
+        except ExecutionRefused as exc:
+            detail = "; ".join(issue.message for issue in exc.result.blocking) or str(exc)
+            self.failed.emit(detail)
+        except Exception as exc:
+            self.failed.emit(f"{type(exc).__name__}: {exc}")
+        else:
+            self.finished.emit(result)
 
     def _on_progress(self, progress: ActionProgress) -> None:
         self.progress.emit(progress.completed, progress.total, progress.src or "")

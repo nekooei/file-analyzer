@@ -31,11 +31,17 @@ python -m file_analyzer          # open the GUI (or just: file-analyzer)
    and an action (Keep / Recycle). Double-click a file to open its folder.
 3. Click **Merge duplicates…** to preview a dry run. Choose what happens to the removed
    copies: Recycle Bin (the default), a quarantine folder, or a hardlink when every copy is
-   on the same NTFS volume. Nothing changes until you confirm. **History…** lists past merges,
-   opens each plan's log, and can undo a merge.
+   on the same NTFS volume. Nothing changes until you confirm. **History…** lists past plans,
+   opens each plan's log, and can undo one.
 4. **Settings…** stores exclusions, extra protected folders, keeper rules, a thread
-   limit, and the theme. **Reports** exports the current scan to CSV or HTML after a
-   scan finishes. If a scan is cancelled, **Resume** is offered on the next launch.
+   limit, and the theme. The **AI** tab stores an OpenAI-compatible gateway URL
+   and a model name. The API key is kept in Windows Credential Manager
+   (`FileAnalyzer/ai-gateway`), not in the settings file.
+5. **Organize…** previews folder rules from that gateway and, after you apply
+   them, moves files through the same journal **History…** can undo. The request
+   sends counts and sample names, not file contents. **Reports** exports the
+   current scan to CSV or HTML after a scan finishes. If a scan is cancelled,
+   **Resume** is offered on the next launch.
 
 Headless scan (prints groups; does not change anything):
 

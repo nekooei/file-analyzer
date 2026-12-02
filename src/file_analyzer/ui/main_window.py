@@ -40,6 +40,7 @@ from ..core.validate.base import Mode
 from .format import STATE_LABELS, STATUS_COLORS, STATUS_LABELS, human_size
 from .history_dialog import HistoryDialog
 from .merge_dialog import MergeDialog
+from .organize_dialog import OrganizeDialog
 from .settings_dialog import SettingsDialog
 from .settings_store import load_settings
 from .workers import ScanWorker
@@ -127,9 +128,12 @@ class MainWindow(QMainWindow):
         self.tree.doubleClicked.connect(self._open_location)
         self.history_action = QAction("History…", self)
         self.history_action.triggered.connect(self.open_history)
+        self.organize_action = QAction("Organize…", self)
+        self.organize_action.triggered.connect(self.open_organize)
         self.settings_action = QAction("Settings…", self)
         self.settings_action.triggered.connect(self.open_settings)
         self.menuBar().addAction(self.history_action)
+        self.menuBar().addAction(self.organize_action)
         self.menuBar().addAction(self.settings_action)
         self._report_actions = self._build_report_menu()
         self._sync_report_actions()
@@ -198,6 +202,7 @@ class MainWindow(QMainWindow):
         self.deep_check.setEnabled(not busy)
         self.path_edit.setEnabled(not busy)
         self.settings_action.setEnabled(not busy)
+        self.organize_action.setEnabled(not busy)
         self.cancel_btn.setEnabled(busy)
         if busy:
             self.progress_bar.setRange(0, 0)
@@ -348,6 +353,21 @@ class MainWindow(QMainWindow):
     def open_settings(self) -> None:
         dialog = SettingsDialog(self)
         dialog.exec()
+
+    @Slot()
+    def open_organize(self) -> None:
+        if self.is_scanning():
+            return
+        folder = self.result.root if self.result is not None else ""
+        dialog = OrganizeDialog(
+            self.data_dir / "catalog.db",
+            self.data_dir / "logs",
+            self,
+            default_folder=folder,
+        )
+        dialog.exec()
+        if dialog.executed and self.result is not None and not self.is_scanning():
+            self.start_scan()
 
     def _refresh_resume(self) -> None:
         session = None

@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import sys
 from collections.abc import Callable
 
-from PySide6.QtCore import QSettings, Qt
+from PySide6.QtCore import QSettings, Qt, QThread
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -26,9 +27,18 @@ from PySide6.QtWidgets import (
 
 from file_analyzer.core.actions.paths import BUILTIN_PROTECTED
 from file_analyzer.core.decide.rules import KeeperRule, RuleKind
+from file_analyzer.core.organize.errors import redact
+from file_analyzer.core.organize.gateway import missing_gateway_settings
+from file_analyzer.core.platform.credentials import (
+    AI_GATEWAY_TARGET,
+    CredentialStore,
+    open_credential_store,
+    store_secret,
+)
 
 from .settings_store import UserSettings, load_settings, save_settings
 from .theme import apply_theme
+from .workers import ConnectionTestWorker
 
 _RULE_LABELS = (
     (RuleKind.PREFER_FOLDER, "Prefer folder"),
@@ -52,11 +62,15 @@ class SettingsDialog(QDialog):
         self,
         parent: QWidget | None = None,
         store: QSettings | None = None,
+        credentials: CredentialStore | None = None,
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle("Settings")
         self.resize(720, 560)
         self._store = store
+        self._credentials = credentials if credentials is not None else open_credential_store()
+        self._test_thread: QThread | None = None
+        self._test_worker: ConnectionTestWorker | None = None
         self._prefs = load_settings(store)
         self._saved_theme = self._prefs.theme
 
@@ -107,6 +121,7 @@ class SettingsDialog(QDialog):
         tabs.addTab(protected_page, "Protected folders")
         tabs.addTab(self._rules_page(), "Keeper rules")
         tabs.addTab(self._io_page(), "I/O and theme")
+        tabs.addTab(self._ai_page(), "AI")
 
         self.save_btn = QPushButton("Save")
         self.cancel_btn = QPushButton("Cancel")
@@ -133,6 +148,7 @@ class SettingsDialog(QDialog):
         self._sync_pattern()
 
     def reject(self) -> None:  # noqa: N802 (Qt override)
+        self._stop_test()
         self._apply_theme(self._saved_theme)
         super().reject()
 
@@ -188,6 +204,98 @@ class SettingsDialog(QDialog):
         form.addRow("Theme", self.theme)
         return page
 
+    def _ai_page(self) -> QWidget:
+        page = QWidget()
+        form = QFormLayout(page)
+        if sys.platform == "win32":
+            note_text = (
+                "Any OpenAI-compatible gateway. The URL and model are saved with the other "
+                "settings. The API key is stored in Windows Credential Manager "
+                f"({AI_GATEWAY_TARGET}) and is not written to the settings file."
+            )
+        else:
+            note_text = (
+                "Any OpenAI-compatible gateway. The URL and model are saved with the other "
+                "settings. The API key is kept in memory for this session and is not written "
+                "to the settings file."
+            )
+        note = QLabel(note_text)
+        note.setWordWrap(True)
+        self.gateway_url = QLineEdit()
+        self.gateway_url.setPlaceholderText("https://api.openai.com/v1")
+        self.api_key = QLineEdit()
+        self.api_key.setEchoMode(QLineEdit.EchoMode.Password)
+        self.api_key.setPlaceholderText("API key")
+        self.key_toggle = QPushButton("Show")
+        self.key_toggle.clicked.connect(self._toggle_key)
+        key_row = QHBoxLayout()
+        key_row.addWidget(self.api_key, 1)
+        key_row.addWidget(self.key_toggle)
+        self.model_name = QLineEdit()
+        self.model_name.setPlaceholderText("gpt-4.1-mini")
+        self.test_btn = QPushButton("Test connection")
+        self.test_btn.clicked.connect(self._test_connection)
+        self.ai_status = QLabel("")
+        self.ai_status.setWordWrap(True)
+        self.ai_status.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        form.addRow(note)
+        form.addRow("Gateway URL", self.gateway_url)
+        form.addRow("API key", key_row)
+        form.addRow("Model", self.model_name)
+        form.addRow(self.test_btn)
+        form.addRow(self.ai_status)
+        return page
+
+    def _toggle_key(self) -> None:
+        hidden = self.api_key.echoMode() == QLineEdit.EchoMode.Password
+        self.api_key.setEchoMode(
+            QLineEdit.EchoMode.Normal if hidden else QLineEdit.EchoMode.Password
+        )
+        self.key_toggle.setText("Hide" if hidden else "Show")
+
+    def _test_connection(self) -> None:
+        if self._test_thread is not None:
+            return
+        url = self.gateway_url.text().strip()
+        model = self.model_name.text().strip()
+        secret = self.api_key.text().strip()
+        if missing_gateway_settings(url, secret, model):
+            self.ai_status.setText("Enter a gateway URL, an API key, and a model first.")
+            return
+        self.test_btn.setEnabled(False)
+        self.ai_status.setText("Testing…")
+        self._test_thread = QThread(self)
+        self._test_worker = ConnectionTestWorker(url, secret, model)
+        self._test_worker.moveToThread(self._test_thread)
+        self._test_thread.started.connect(self._test_worker.run)
+        self._test_worker.succeeded.connect(self._on_test_ok)
+        self._test_worker.failed.connect(self._on_test_failed)
+        self._test_worker.succeeded.connect(self._test_thread.quit)
+        self._test_worker.failed.connect(self._test_thread.quit)
+        self._test_thread.finished.connect(self._cleanup_test)
+        self._test_thread.start()
+
+    def _on_test_ok(self) -> None:
+        self.ai_status.setText("Connected.")
+
+    def _on_test_failed(self, message: str) -> None:
+        self.ai_status.setText(redact(message, self.api_key.text().strip()))
+
+    def _cleanup_test(self) -> None:
+        if self._test_worker is not None:
+            self._test_worker.deleteLater()
+        if self._test_thread is not None:
+            self._test_thread.deleteLater()
+        self._test_worker = None
+        self._test_thread = None
+        self.test_btn.setEnabled(True)
+
+    def _stop_test(self) -> None:
+        if self._test_thread is None:
+            return
+        self._test_thread.quit()
+        self._test_thread.wait(70000)
+
     def _add_row(self, edit: QLineEdit, label: str, slot: Callable[[], None]) -> QHBoxLayout:
         row = QHBoxLayout()
         row.addWidget(edit, 1)
@@ -231,6 +339,16 @@ class SettingsDialog(QDialog):
         self.workers.setEnabled(not prefs.background)
         index = self.theme.findData(prefs.theme)
         self.theme.setCurrentIndex(index if index >= 0 else 0)
+        self.gateway_url.setText(prefs.ai_gateway_url)
+        self.model_name.setText(prefs.ai_model)
+        self.api_key.setEchoMode(QLineEdit.EchoMode.Password)
+        self.key_toggle.setText("Show")
+        secret = ""
+        try:
+            secret = self._credentials.load(AI_GATEWAY_TARGET) or ""
+        except OSError as exc:
+            self.ai_status.setText(str(exc))
+        self.api_key.setText(secret)
 
     def _append_rule(self, rule: KeeperRule) -> None:
         item = QListWidgetItem(_rule_text(rule))
@@ -312,6 +430,13 @@ class SettingsDialog(QDialog):
             apply_theme(app, mode)
 
     def _save(self) -> None:
+        self._stop_test()
+        secret = self.api_key.text().strip()
+        try:
+            store_secret(self._credentials, AI_GATEWAY_TARGET, secret)
+        except OSError as exc:
+            self.ai_status.setText(str(exc))
+            return
         theme = self.theme.currentData()
         prefs = UserSettings(
             exclusions=self._texts(self.exclusions),
@@ -321,6 +446,8 @@ class SettingsDialog(QDialog):
             max_workers=self.workers.value(),
             background=self.background.isChecked(),
             theme=theme if isinstance(theme, str) else "system",
+            ai_gateway_url=self.gateway_url.text().strip(),
+            ai_model=self.model_name.text().strip(),
         )
         save_settings(prefs, self._store)
         self._saved_theme = prefs.theme

@@ -53,8 +53,35 @@ does not change. Choose what happens to the copies that are not kept:
   another name for the kept file. A damaged copy is never hardlinked. Undo
   replaces the link with a real copy.
 
-Confirm the preview to run the plan. **History…** lists past merges, opens each
-plan's log, and can undo a merge. Undo checks the file contents again.
+Confirm the preview to run the plan. **History…** lists past plans, opens each
+plan's log, and can undo a plan. Undo checks the file contents again.
+
+## Organize
+
+**Organize…** asks an OpenAI-compatible model how to group a folder, then shows
+a preview. Nothing moves until you click **Apply**.
+
+1. Open **Settings → AI**. Enter the gateway URL (for example
+   `https://api.openai.com/v1`), the model name, and an API key.
+   **Test connection** sends one short request.
+   The URL and the model are saved with the other settings. The API key is
+   stored in Windows Credential Manager as `FileAnalyzer/ai-gateway`. It is not
+   written to the settings file, the catalog, or a log. Clearing the key
+   deletes that credential. On other systems the key stays in memory until you
+   close the app.
+2. Choose a folder. If you have scanned one, that folder is the default.
+   The app sends counts, extensions, year ranges, and a few file names. It does
+   not send file contents. At most about 150 immediate folders are described;
+   the rest are counted as omitted.
+3. The preview shows the summary, the rules, how many files would land in each
+   folder, any name collisions, and the first 200 moves. Collisions and
+   protected paths stay where they are.
+4. **Apply** moves the files. Creating a missing destination folder is part of
+   the move. **History → Undo** puts the files back.
+
+A destination has to be a relative folder. The only placeholders are `{year}`,
+`{month}`, `{ext}`, and `{stem}`. A suggestion that contains `..` or a drive
+letter is ignored.
 
 If a merge is interrupted, the next launch finishes or undoes the leftover step
 before you continue.
@@ -72,7 +99,8 @@ network drives, the app uses the path, size, and modification time instead.
 
 On Windows, data is in `%LOCALAPPDATA%\FileAnalyzer\`:
 
-- `catalog.db` is the hash cache, the scan checkpoint, and the merge journal.
+- `catalog.db` is the hash cache, the scan checkpoint, and the action journal.
+- The AI gateway key is not in this folder. On Windows it is in Credential Manager.
 - `logs\plan-<id>.log` is the readable log for one preview or merge.
 - `logs\plan-<id>.json` is the same plan in JSON.
 

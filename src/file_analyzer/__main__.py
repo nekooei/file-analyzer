@@ -108,7 +108,15 @@ def _self_test(output: Path | None = None) -> int:
     import file_analyzer.core.decide.scoring as scoring
     import file_analyzer.core.engine as engine
     import file_analyzer.core.models as models
+    import file_analyzer.core.organize.errors as organize_errors
+    import file_analyzer.core.organize.gateway as organize_gateway
+    import file_analyzer.core.organize.inventory as organize_inventory
+    import file_analyzer.core.organize.plan as organize_plan
+    import file_analyzer.core.organize.propose as organize_propose
+    import file_analyzer.core.organize.rules as organize_rules
+    import file_analyzer.core.platform.credentials as credentials
     import file_analyzer.core.platform.fsops as fsops
+    import file_analyzer.core.platform.win.credentials as win_credentials
     import file_analyzer.core.platform.win.fileid as win_fileid
     import file_analyzer.core.platform.win.links as win_links
     import file_analyzer.core.platform.win.paths as win_paths
@@ -135,6 +143,7 @@ def _self_test(output: Path | None = None) -> int:
     import file_analyzer.ui.history_dialog as history_dialog
     import file_analyzer.ui.main_window as main_window
     import file_analyzer.ui.merge_dialog as merge_dialog
+    import file_analyzer.ui.organize_dialog as organize_dialog
     import file_analyzer.ui.settings_dialog as settings_dialog
     import file_analyzer.ui.settings_store as settings_store
     import file_analyzer.ui.theme as theme
@@ -165,7 +174,15 @@ def _self_test(output: Path | None = None) -> int:
         "file_analyzer.core.decide.scoring": scoring,
         "file_analyzer.core.engine": engine,
         "file_analyzer.core.models": models,
+        "file_analyzer.core.organize.errors": organize_errors,
+        "file_analyzer.core.organize.gateway": organize_gateway,
+        "file_analyzer.core.organize.inventory": organize_inventory,
+        "file_analyzer.core.organize.plan": organize_plan,
+        "file_analyzer.core.organize.propose": organize_propose,
+        "file_analyzer.core.organize.rules": organize_rules,
+        "file_analyzer.core.platform.credentials": credentials,
         "file_analyzer.core.platform.fsops": fsops,
+        "file_analyzer.core.platform.win.credentials": win_credentials,
         "file_analyzer.core.platform.win.fileid": win_fileid,
         "file_analyzer.core.platform.win.links": win_links,
         "file_analyzer.core.platform.win.paths": win_paths,
@@ -192,6 +209,7 @@ def _self_test(output: Path | None = None) -> int:
         "file_analyzer.ui.history_dialog": history_dialog,
         "file_analyzer.ui.main_window": main_window,
         "file_analyzer.ui.merge_dialog": merge_dialog,
+        "file_analyzer.ui.organize_dialog": organize_dialog,
         "file_analyzer.ui.settings_dialog": settings_dialog,
         "file_analyzer.ui.settings_store": settings_store,
         "file_analyzer.ui.theme": theme,
